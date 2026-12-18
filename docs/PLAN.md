@@ -79,6 +79,7 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. A fa
   "status": "running",
   "startedAt": "...", "deadlineAt": "...", "reportDate": null, "stopReason": null,
   "totals": { "fixesStarted": 0, "merged": 0, "closed": 0, "failed": 0, "spentUsd": 0 },
+  "faultsInARow": 0,
   "attempted": { "<issueKey>": { "nightId": "...", "outcome": "merged", "reason": null, "prNumber": 12 } },
   "current": { "issueKey": "...", "lastStep": "open_pr" },
   "checkpoint": { "...": "latest Omega checkpoint for the current fix" },
@@ -126,7 +127,7 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | `record_outcome` | `outcome` `reason` `spent_usd` |
 | `write_report` | `path` |
 
-Night-level events (`start`, `resume`, `stop`, `finish`) use the same format. Values are escaped onto one line and known secret values are removed.
+Night-level events (`start`, `resume`, `stop`, `finish`) use the same format. A restart logs `event=resume message="resumed at step run_tests of issue AY1x"`. Values are escaped onto one line and known secret values are removed.
 
 **No lost or doubled lines.** The line and its `seq` are saved in state first, then appended to the log. On restart, if the log does not contain that `seq`, the line is appended then.
 
@@ -158,7 +159,7 @@ Two Omega details shape this:
 - **The step in flight runs again**, because checkpoints are taken between steps [checked]. That is why section 4 has a "safe to repeat" column.
 - **No tool journal is configured.** With one, Omega refuses to re-run a started tool that is not marked idempotent [checked]. Without one it prints a single expected warning per process.
 
-Omega also refuses to resume if the workflow's structure has changed since the checkpoint [checked]. If that happens, the fix is recorded as `failed: workflow changed`. Do not deploy a new version mid-night.
+Omega also refuses to resume if the workflow's structure has changed since the checkpoint [checked]. If that happens, the fix is recorded as `failed: cannot resume`. Do not deploy a new version mid-night.
 
 ## 8. Safety limits
 
@@ -178,7 +179,7 @@ The defaults are proposals and can be changed in `.env`.
 
 **Spending.** Tirion's own cap (`TIRION_SESSION_COST_CAP_USD`) does not count usage covered by a Claude subscription [checked]. So the crew also keeps its own total from each session's `cost.estimated_usd_micros`. If the cost is missing or incomplete, the full per-fix allowance is counted.
 
-**STOP file.** Create `STOP` in the repo root. The crew starts no further step, and interrupts the two long ones (`run_tirion`, `wait_for_gate`) within seconds. State is kept, any open PR stays open, and the report is written. Delete the file and run again to continue.
+**STOP file.** Create `STOP` in the repo root. The crew starts no further step, and interrupts the two long ones (`run_tirion`, `wait_for_gate`) within seconds. State is kept, any open PR stays open, and the report is written. Delete the file and run again to continue. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
 
 **`--dry-run`.** Reads SonarQube, picks issues up to the limit, and prints what it would do. It does not clone, call Tirion, push, open PRs or merge. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
 

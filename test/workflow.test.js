@@ -48,6 +48,26 @@ test("a dry run only picks and records", async () => {
   assert.deepEqual(await stepsRun((steps) => fixWorkflow(steps, { dryRun: true })), ["pick_issue", "record_outcome"]);
 });
 
+test("a resume from any saved checkpoint runs only the steps after it", async () => {
+  const steps = Object.values(fakeCrew()).flat();
+  const workflow = fixWorkflow(steps);
+  const checkpoints = [];
+  await createRunner(steps, (event) => {
+    if (event.kind === "workflow.checkpointed") checkpoints.push(JSON.parse(JSON.stringify(event.checkpoint)));
+  }).run(workflow, { input: {} });
+  assert.equal(checkpoints.at(-1).phase, "finished");
+  const path = [...TO_GATE, "merge_pr", "confirm_on_main", "record_outcome"];
+  for (const checkpoint of checkpoints) {
+    const ran = [];
+    const run = await createRunner(steps, (event) => {
+      if (event.kind === "workflow.step.started" && path.includes(event.nodeId)) ran.push(event.nodeId);
+    }).resume(workflow, { input: {} }, { checkpoint });
+    assert.equal(run.status, "succeeded");
+    assert.deepEqual(ran, path.filter((name) => !checkpoint.completedNodeIds.includes(name)));
+    assert.equal(run.steps.find((step) => step.nodeId === "pick_issue").output.content.status, "ok");
+  }
+});
+
 test("the report workflow writes the report", async () => {
   assert.deepEqual(await stepsRun(reportWorkflow), ["write_report"]);
 });

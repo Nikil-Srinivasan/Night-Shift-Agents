@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) {
@@ -11,6 +11,7 @@ export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) 
     reportDate: null,
     stopReason: null,
     totals: { fixesStarted: 0, merged: 0, closed: 0, failed: 0, spentUsd: 0 },
+    faultsInARow: 0,
     attempted,
     current: null,
     checkpoint: null,
@@ -18,10 +19,13 @@ export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) 
   };
 }
 
-/** Writes a temporary file and renames it, so a crash mid-write leaves the previous version intact. */
+/**
+ * Writes a temporary file, flushes it to disk and renames it, so a crash mid-write leaves the
+ * previous version intact.
+ */
 export function saveState(path, state) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(state, null, 2)}\n`, { flush: true });
   renameSync(`${path}.tmp`, path);
 }
 
@@ -36,4 +40,43 @@ export function loadState(path) {
   }
   if (state?.schemaVersion !== 1) throw new Error(`${path} has an unsupported schemaVersion`);
   return state;
+}
+
+/** Says where an unfinished night continues, for the log. */
+export function describeResume({ checkpoint, current, stopReason }) {
+  if (!checkpoint) return stopReason ? "resumed at step write_report" : "resumed between fixes";
+  const step = checkpoint.nextNodeIds[0] ?? "final";
+  return `resumed at step ${step}${current?.issueKey ? ` of issue ${current.issueKey}` : ""}`;
+}
+
+function isRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/**
+ * Stops a second process from resuming a night that is still running. A lock left by a dead process
+ * is replaced. Returns a function that releases the lock.
+ */
+export function takeLock(path) {
+  mkdirSync(dirname(path), { recursive: true });
+  const write = () => writeFileSync(path, String(process.pid), { flag: "wx" });
+  try {
+    write();
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const owner = Number(readFileSync(path, "utf8"));
+    // Our own id can only come from an earlier process whose id was reused, as in a container.
+    if (owner !== process.pid && isRunning(owner)) {
+      throw new Error(`Another night is running (process ${owner}, ${path})`, { cause: error });
+    }
+    rmSync(path, { force: true });
+    write();
+  }
+  return () => rmSync(path, { force: true });
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
@@ -104,16 +104,11 @@ test("finished steps are on disk before the next step starts", async (t) => {
   assert.deepEqual(saved.checkpoint.nextNodeIds, ["prepare_branch"]);
 });
 
-test("tried issues carry over, and an unfinished night is never overwritten", async (t) => {
+test("tried issues carry over to the next night", async (t) => {
   const root = tempDir(t);
   const path = join(root, "state", "progress.json");
   const attempted = { KEY: { outcome: "merged" } };
   const previous = createState({ nightId: "2026-12-17", startedAt: "a", deadlineAt: "b", attempted });
-  saveState(path, previous);
-  await assert.rejects(night(root, { crew: fakeCrew() }), /did not finish/);
-  assert.deepEqual(loadState(path), previous);
-  assert.equal(existsSync(join(root, "runs")), false);
-
   saveState(path, { ...previous, status: "finished" });
   assert.deepEqual((await night(root, { crew: fakeCrew({ pick_issue: "none" }) })).attempted, attempted);
 });

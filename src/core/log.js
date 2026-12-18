@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, truncateSync } from "node:fs";
 import { dirname } from "node:path";
 import { saveState } from "./state.js";
 
@@ -16,7 +16,23 @@ export function formatLine(timestamp, fields, secrets = []) {
   return [timestamp, ...pairs].join(" ");
 }
 
-/** Saves the line and its number in state first, then appends it, so a restart can repair the log. */
+/**
+ * Appends the last line recorded in state if a crash kept it out of the log, replacing a
+ * half-written one. Lines are saved in state before they are appended, so only the last can be lost.
+ */
+export function repairLog(logPath, { lastLine }) {
+  const text = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+  if (!lastLine || text.endsWith(`${lastLine}\n`)) return;
+  const complete = text.slice(0, text.lastIndexOf("\n") + 1);
+  if (complete !== text) truncateSync(logPath, Buffer.byteLength(complete));
+  mkdirSync(dirname(logPath), { recursive: true });
+  appendFileSync(logPath, `${lastLine}\n`);
+}
+
+/**
+ * Saves the line and its number in state first, then appends it, so a restart can repair the log.
+ * The save covers the whole state: other changes made just before a line are stored with it.
+ */
 export function createLogger({ logPath, statePath, state, secrets = [], now = () => new Date() }) {
   mkdirSync(dirname(logPath), { recursive: true });
   return (fields) => {

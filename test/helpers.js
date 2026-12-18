@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { CREW } from "../src/index.js";
 import { defineStep } from "../src/core/step.js";
 
+export const CREW_STEPS = Object.values(CREW)
+  .flat()
+  .map((step) => step.name);
+
 export function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "night-crew-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

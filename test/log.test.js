@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createLogger, formatLine } from "../src/core/log.js";
+import { createLogger, formatLine, repairLog } from "../src/core/log.js";
 import { createState, loadState } from "../src/core/state.js";
 import { tempDir } from "./helpers.js";
 
 test("values stay on one line and secrets are removed", () => {
   const line = formatLine("T", { a: 1, b: "two words\nand=more", c: "x-hunter2-y", d: undefined, e: null }, ["hunter2"]);
   assert.equal(line, String.raw`T a=1 b="two words\nand=more" c=x-[removed]-y`);
+});
+
+test("repair restores a missing or half-written last line, once", (t) => {
+  const path = join(tempDir(t), "runs", "night.log");
+  repairLog(path, { lastLine: "T seq=1" });
+  assert.equal(readFileSync(path, "utf8"), "T seq=1\n");
+  for (const text of ["é seq=1\n", "é seq=1\nT se", "é seq=1\nT seq=2", "é seq=1\nT seq=2\n"]) {
+    writeFileSync(path, text);
+    repairLog(path, { lastLine: "T seq=2" });
+    assert.equal(readFileSync(path, "utf8"), "é seq=1\nT seq=2\n");
+  }
 });
 
 test("each line is numbered, appended and recorded in state", (t) => {
