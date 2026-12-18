@@ -1,0 +1,49 @@
+import { execFile } from "node:child_process";
+import { dirname } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const TIMEOUT_MS = 10 * 60_000;
+
+// The target repo and Tirion can write to the clone, so nothing configured there may run a program.
+const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+
+/** Passes the token to git for github.com only, through the environment, so it is never stored or visible in `ps`. */
+export function githubAuth(token) {
+  if (!token) return {};
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+  };
+}
+
+/**
+ * Returns `git(args, { env })`, which resolves to trimmed stdout and throws when git fails. It ignores
+ * the machine's own git settings, never prompts, and never uses a repository above `cwd`.
+ */
+export function createGit(cwd) {
+  const { PATH, HOME, TMPDIR } = process.env;
+  return async function git(args, { env = {} } = {}) {
+    try {
+      const { stdout } = await run("git", [...SAFE_CONFIG, ...args], {
+        cwd,
+        timeout: TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+        env: {
+          PATH,
+          HOME,
+          ...(TMPDIR && { TMPDIR }),
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CEILING_DIRECTORIES: dirname(cwd),
+          ...env,
+        },
+      });
+      return stdout.trim();
+    } catch (error) {
+      throw new Error(`git ${args[0]} failed: ${error.stderr?.trim() || error.message}`, { cause: error });
+    }
+  };
+}

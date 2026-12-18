@@ -74,7 +74,7 @@ test("a night saves the picked issue and logs why it was picked", async (t) => {
   mockFetch(t, () => issuesPage([sonarIssue("A")]));
   const lines = [];
   let saved;
-  const { scout } = createCrew({ config: loadConfig(join(root, ".env")), state: { attempted: {} }, dryRun: false });
+  const { scout } = createCrew({ config: loadConfig(join(root, ".env")), state: { attempted: {} }, root, dryRun: false });
   const crew = {
     ...fakeCrew({
       prepare_branch: () => {

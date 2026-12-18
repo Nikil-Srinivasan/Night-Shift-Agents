@@ -17,7 +17,7 @@ test("no step ever asks for approval", () => {
 });
 
 test("placeholder steps say they are not implemented", async () => {
-  for (const step of [...CREW.fixer, ...CREW.gatekeeper, ...CREW.reporter]) {
+  for (const step of [...CREW.gatekeeper, ...CREW.reporter]) {
     assert.deepEqual(await step.execute({}), { status: "not_implemented" }, step.name);
   }
 });

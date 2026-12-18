@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { fixerSteps } from "./agents/fixer.js";
-import { gatekeeperSteps } from "./agents/gatekeeper.js";
+import { createFixerSteps } from "./agents/fixer.js";
+import { createGatekeeperSteps } from "./agents/gatekeeper.js";
 import { reporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
@@ -13,10 +13,10 @@ import { createState, describeResume, loadState, saveState, takeLock } from "./c
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
 import { createSonarClient } from "./tools/sonar.js";
 
-export const createCrew = ({ config, state, dryRun }) => ({
+export const createCrew = ({ config, state, save, root, dryRun }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
-  fixer: fixerSteps,
-  gatekeeper: gatekeeperSteps,
+  fixer: createFixerSteps({ config, state, save, root }),
+  gatekeeper: createGatekeeperSteps({ state }),
   reporter: reporterSteps,
 });
 
@@ -72,7 +72,9 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
   const writeLine = createLogger({ logPath, statePath, state, secrets: config.secrets, now });
   const log = (fields) => print(writeLine(fields));
 
-  const crew = givenCrew ?? createCrew({ config, state, dryRun });
+  const save = () => saveState(statePath, state);
+  const crewOptions = { config, state, save, root, dryRun };
+  const crew = typeof givenCrew === "function" ? givenCrew(crewOptions) : (givenCrew ?? createCrew(crewOptions));
   const steps = Object.values(crew).flat();
   const agentOf = new Map(Object.entries(crew).flatMap(([agent, owned]) => owned.map((step) => [step.name, agent])));
 
@@ -177,7 +179,7 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
     const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean", default: false } } });
     const config = loadConfig(join(root, ".env"));
     if (!values["dry-run"]) {
-      printError("Only --dry-run works so far: Fixer, Gatekeeper and Reporter are placeholders (docs/PLAN.md, section 11).");
+      printError("Only --dry-run works so far: Gatekeeper and Reporter are placeholders (docs/PLAN.md, section 11).");
       return 1;
     }
     if (config.missing.length > 0) printError(`Not set in .env: ${config.missing.join(", ")}`);

@@ -2,7 +2,7 @@
 
 Overnight, four Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
 
-This is a plan only; no code exists yet. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
+Scout, Fixer, state, log and resume are built; Gatekeeper and Reporter are not. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
 
 ## 1. Words used here
 
@@ -50,11 +50,11 @@ Before every step, `src/core/safety.js` checks the STOP file, deadline and budge
 | # | Step | What it does | Safe to repeat because |
 |---|---|---|---|
 | 1 | `pick_issue` | Queries SonarQube and picks one issue. Returns `none` when nothing is left | It only reads; the choice is saved before any work starts |
-| 2 | `prepare_branch` | Clones the target into `workdir/` if needed, fetches, resets to `origin/main`, and creates `night-shift/<issueKey>` | It rebuilds the branch from the saved base commit |
+| 2 | `prepare_branch` | Clones the target into `workdir/` if needed, fetches, and creates `nightcrew/<issueKey>` from the target's default branch, with no leftover or ignored files | A branch that already holds the crew's commit for this issue is reused; any other is rebuilt |
 | 3 | `run_tirion` | Runs Tirion with a time limit, checks the diff (section 8), saves it as a patch in `state/` | An interrupted attempt is reset to base and started under a new session id |
 | 4 | `run_tests` | Runs `TARGET_TEST_COMMAND` with a time limit | It first restores the tree from base plus the saved patch |
 | 5 | `commit_fix` | Commits only the files in the patch, with the trailer `Night-Shift-Issue: <issueKey>` | If the branch head already has the trailer, it reuses that commit |
-| 6 | `push_branch` | Pushes `night-shift/<issueKey>` by name | If the remote branch is already at our commit, it does nothing |
+| 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing |
 | 7 | `open_pr` | Opens a PR to `main` with the issue, rule, changed files and test result | It first looks for a PR with the same head branch and reuses it |
 | 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
 | 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha` | It first checks whether the PR is already merged |
@@ -62,7 +62,9 @@ Before every step, `src/core/safety.js` checks the STOP file, deadline and budge
 | 10 | `confirm_on_main` | After a merge, waits a limited time for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
 | 11 | `record_outcome` | Adds the issue to `attempted`, updates totals, clears the current fix | It is keyed by issue, so a repeat overwrites the same entry |
 
-Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. A failure in step 6 or 7 goes there after removing any branch it pushed.
+Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded.
+
+**The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`. A failure in step 6 or 7 goes there after removing any branch it pushed.
 
 **Why step 10 exists.** The PR gate judges only new code. A passing gate means the fix added no new problems, *not* that the original issue is gone. The report shows the two results separately.
 
@@ -90,10 +92,10 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. A fa
 | After step | Added to `current` |
 |---|---|
 | `pick_issue` | issue key, rule, message, severity, effort, file, lines |
-| `prepare_branch` | `branch`, `baseSha` |
-| `run_tirion`, *before launch* | attempt number, Tirion session id, process id, start time, reserved spend |
-| `run_tirion`, after | exit code and classification, cost, changed files, patch path and hash |
-| `run_tests` | pass or fail, exit code, duration |
+| `prepare_branch` | `branch`, `baseSha`, `reused` |
+| `run_tirion`, *before launch* | attempt number, Tirion session id; the full budget is added to `totals.spentUsd` |
+| `run_tirion`, after | changed files; the patch is in `state/fixes/`, and the budget in `totals.spentUsd` is replaced by the real cost |
+| `run_tests` | the reason, if they failed |
 | `commit_fix` | `commitSha` |
 | `push_branch` | `pushedSha` |
 | `open_pr` | `prNumber`, `prUrl`, gate deadline |
@@ -116,7 +118,7 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | Step | Extra fields |
 |---|---|
 | `pick_issue` | `rule` `severity` `effort` `candidates` `skipped` |
-| `prepare_branch` | `branch` `base` |
+| `prepare_branch` | `branch` `base` `reused` |
 | `run_tirion` | `attempt` `exit` `class` `cost_usd` `files` |
 | `run_tests` | `exit` |
 | `commit_fix`, `push_branch` | `sha` |
@@ -126,6 +128,8 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | `confirm_on_main` | `issue_status` |
 | `record_outcome` | `outcome` `reason` `spent_usd` |
 | `write_report` | `path` |
+
+The Fixer's lines also carry the handoff, such as `message="Fixer handed js:S1481 in src/cart.js to Tirion -> tests passed -> committed"`. Failures end in `-> tests failed (exit 1) -> discarded`.
 
 Night-level events (`start`, `resume`, `stop`, `finish`) use the same format. A restart logs `event=resume message="resumed at step run_tests of issue AY1x"`. Values are escaped onto one line and known secret values are removed.
 
@@ -139,15 +143,14 @@ On start, `src/index.js`:
 
 1. Takes `state/night.lock`. If another live process holds it, exits. A lock left by a dead process is replaced.
 2. Reads `progress.json`. If it is unreadable, exits with an error; it never starts again from empty state.
-3. Stops a leftover Tirion process from the crashed run, after checking that the process id still belongs to it.
-4. Repairs the last log line if needed, and logs `resume`.
-5. If a fix is unfinished, resumes it. Otherwise picks the next issue, or goes to the report.
+3. Repairs the last log line if needed, and logs `resume`.
+4. If a fix is unfinished, resumes it. If Tirion was running, `run_tirion` first kills the leftover process, found by its unique session id. Otherwise picks the next issue, or goes to the report.
 
 An unfinished night is completed before a new one starts, and keeps its original budget and deadline.
 
 | Crash during | On restart |
 |---|---|
-| `run_tirion` | The old attempt's cost is counted, the tree is reset, and a new attempt starts (2 at most) |
+| `run_tirion` | The old attempt counts as its full budget, the tree is reset, and a new attempt starts (2 at most) |
 | `run_tests` or `commit_fix` | The tree is rebuilt from base plus patch. **Tirion is not called or paid for again** |
 | `push_branch` or `open_pr` | The existing remote branch or PR is found and reused |
 | `wait_for_gate` | Polling continues to the original deadline |
@@ -193,7 +196,7 @@ The defaults are proposals and can be changed in `.env`.
 
 **Code guards, each with a test.**
 
-- The GitHub client refuses any push whose target is not `night-shift/*`.
+- The GitHub client refuses any push whose target is not `nightcrew/*`.
 - The SonarQube client can only send GET requests, and only to the paths in section 9. It cannot change an issue or hotspot.
 
 **Secrets.** They come only from `.env`. Tirion and the target's tests run without `SONAR_TOKEN` or `GITHUB_TOKEN` in their environment. The GitHub token is never written into a remote URL or into `workdir/.git/config`. Issue text and target code are treated as untrusted input to the prompt.
@@ -222,18 +225,18 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 
 ## 10. How Tirion connects
 
-`src/tools/tirion.js` starts Tirion with an argument list, never through a shell:
+`src/tools/tirion.js` starts Tirion inside the clone with an argument list, never through a shell. It uses Omega's `CommandSubagentRunner` and a `LocalSandbox` with `inheritEnv: false`, as in cookbook recipe 52:
 
 ```text
 TIRION_SESSION_COST_CAP_USD=<smaller of fix budget and night budget left>
 tirion --prompt "<fix instructions>"
        --prompt-permission-mode fail-on-ask
        --access workspace
-       --cd workdir/<target>
        --timeout <seconds>
-       --session-id night-<nightId>-<issueKey>-a<attempt>
-       --result-file state/<issueKey>-a<attempt>.json
+       --session-id night-<nightId>-<issueKey>-a<attempt>-<random>
+       --result-file state/fixes/<issueKey>-a<attempt>.json
        --no-memory-auto-save
+       --quiet
 ```
 
 All of these flags exist in the installed version, 0.5.0 [checked].

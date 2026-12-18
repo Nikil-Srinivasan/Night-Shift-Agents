@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createCrew } from "../src/index.js";
 import { defineStep } from "../src/core/step.js";
 
-export const CREW = createCrew({ config: { sonar: {} }, state: { attempted: {} }, dryRun: false });
+export const CREW = createCrew({ config: { sonar: {} }, state: { attempted: {} }, root: ".", dryRun: false });
 
 export const CREW_STEPS = Object.values(CREW)
   .flat()
