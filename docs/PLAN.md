@@ -1,0 +1,269 @@
+# Tech Debt Night Crew: plan
+
+Overnight, four Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
+
+This is a plan only; no code exists yet. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
+
+## 1. Words used here
+
+- **Night**: one run of the crew, identified by its local start date (`nightId`, e.g. `2026-12-18`). It keeps that id after midnight and across restarts.
+- **Fix**: one attempt to resolve one SonarQube issue, from picking it to recording its outcome.
+- **Step**: one Omega tool step inside a fix. State is saved after each one.
+- **Target**: the repo being fixed (`TARGET_REPO`). Our own repo is never modified by the crew.
+
+## 2. How it fits together
+
+```text
+src/index.js   lock, load state, preflight, then repeat until a limit is reached:
+  Omega workflow "fix-one-issue"
+    Scout       pick_issue
+    Fixer       prepare_branch > run_tirion > run_tests > commit_fix
+    Gatekeeper  push_branch > open_pr > wait_for_gate > merge_pr > confirm_on_main
+                                                      \ close_pr
+    (all paths) record_outcome
+  Omega workflow "morning-report"
+    Reporter    write_report
+```
+
+- The outer loop is plain JavaScript, with **one workflow run per fix**. This keeps each checkpoint small and well under Omega's default limit of 64 supersteps per run [checked].
+- Each agent file exports its Omega tools. `defineWorkflow` joins them with `toolStep` and `workflowEdge`, and `AgentWorkflowRunner` runs and resumes the graph. All are exported by `@future-agi/omega-core` [checked].
+- Every step returns `{ status, ... }`. Expected failures, such as failing tests, are statuses that route to `close_pr` or `record_outcome`; they are not exceptions. Only unexpected faults throw.
+- The Omega steps are deterministic and make no model calls. The only model work is inside Tirion (see decision 1).
+
+## 3. Each agent's job
+
+| Agent | Does | Never does |
+|---|---|---|
+| **Scout** | Reads open issues, drops those already tried, picks the next one | Writes anything to SonarQube |
+| **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
+| **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
+| **Reporter** | Writes `reports/morning-YYYY-MM-DD.md` from `runs/` and `state/` | Calls the network or a model, or fills in missing facts |
+
+**Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. The field names `impacts`, `effort` and `textRange` are **[to confirm]** against a real response in build step 2.
+
+**Reporter's rule.** Every number comes from a state field or log line. A missing value prints as `not recorded`. The report lists merged, closed, failed and skipped issues with PR links and reasons, spend, stop reason, and any restarts.
+
+## 4. The exact steps of one fix
+
+Before every step, `src/core/safety.js` checks the STOP file, deadline and budget.
+
+| # | Step | What it does | Safe to repeat because |
+|---|---|---|---|
+| 1 | `pick_issue` | Queries SonarQube and picks one issue. Returns `none` when nothing is left | It only reads; the choice is saved before any work starts |
+| 2 | `prepare_branch` | Clones the target into `workdir/` if needed, fetches, resets to `origin/main`, and creates `night-shift/<issueKey>` | It rebuilds the branch from the saved base commit |
+| 3 | `run_tirion` | Runs Tirion with a time limit, checks the diff (section 8), saves it as a patch in `state/` | An interrupted attempt is reset to base and started under a new session id |
+| 4 | `run_tests` | Runs `TARGET_TEST_COMMAND` with a time limit | It first restores the tree from base plus the saved patch |
+| 5 | `commit_fix` | Commits only the files in the patch, with the trailer `Night-Shift-Issue: <issueKey>` | If the branch head already has the trailer, it reuses that commit |
+| 6 | `push_branch` | Pushes `night-shift/<issueKey>` by name | If the remote branch is already at our commit, it does nothing |
+| 7 | `open_pr` | Opens a PR to `main` with the issue, rule, changed files and test result | It first looks for a PR with the same head branch and reuses it |
+| 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
+| 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha` | It first checks whether the PR is already merged |
+| 9b | `close_pr` | Otherwise: comments with the reason, closes the PR, deletes the fix branch | It skips whatever is already done; the comment carries a hidden marker |
+| 10 | `confirm_on_main` | After a merge, waits a limited time for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
+| 11 | `record_outcome` | Adds the issue to `attempted`, updates totals, clears the current fix | It is keyed by issue, so a repeat overwrites the same entry |
+
+Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. A failure in step 6 or 7 goes there after removing any branch it pushed.
+
+**Why step 10 exists.** The PR gate judges only new code. A passing gate means the fix added no new problems, *not* that the original issue is gone. The report shows the two results separately.
+
+**Merging and "never push to main".** The crew never runs `git push` to `main`. Code reaches it only through GitHub's merge-PR endpoint. Its `sha` parameter makes GitHub refuse the merge if the PR head is not the commit we checked [checked].
+
+## 5. What is saved after each step
+
+`state/progress.json` has one writer, `src/core/state.js`, which writes a temporary file and renames it, so a crash mid-write leaves the previous version intact.
+
+```json
+{
+  "schemaVersion": 1,
+  "nightId": "2026-12-18",
+  "status": "running",
+  "startedAt": "...", "deadlineAt": "...", "reportDate": null, "stopReason": null,
+  "totals": { "fixesStarted": 0, "merged": 0, "closed": 0, "failed": 0, "spentUsd": 0 },
+  "attempted": { "<issueKey>": { "nightId": "...", "outcome": "merged", "reason": null, "prNumber": 12 } },
+  "current": { "issueKey": "...", "lastStep": "open_pr" },
+  "checkpoint": { "...": "latest Omega checkpoint for the current fix" },
+  "log": { "seq": 41, "lastLine": "..." }
+}
+```
+
+| After step | Added to `current` |
+|---|---|
+| `pick_issue` | issue key, rule, message, severity, effort, file, lines |
+| `prepare_branch` | `branch`, `baseSha` |
+| `run_tirion`, *before launch* | attempt number, Tirion session id, process id, start time, reserved spend |
+| `run_tirion`, after | exit code and classification, cost, changed files, patch path and hash |
+| `run_tests` | pass or fail, exit code, duration |
+| `commit_fix` | `commitSha` |
+| `push_branch` | `pushedSha` |
+| `open_pr` | `prNumber`, `prUrl`, gate deadline |
+| `wait_for_gate` | gate status, failed conditions, analysed commit |
+| `merge_pr` / `close_pr` | merge commit, or close reason |
+| `confirm_on_main` | `fixed`, `still open` or `not confirmed` |
+| `record_outcome` | nothing; `current` and `checkpoint` are cleared |
+| `write_report` | top level: `reportDate`, report path, `status: "finished"` |
+
+`attempted` survives from night to night, so an issue that failed is not retried until someone removes its entry. Secrets are never put in step outputs, because Omega checkpoints store those as plain text [checked].
+
+## 6. What each step logs
+
+Each finished step appends one line to `runs/night-shift-<nightId>.log`:
+
+```text
+2026-12-18T23:04:11.201Z seq=12 agent=fixer step=run_tirion issue=AY1x status=ok attempt=1 exit=0 cost_usd=0.31 files=2 ms=184022
+```
+
+| Step | Extra fields |
+|---|---|
+| `pick_issue` | `rule` `severity` `effort` `candidates` `skipped` |
+| `prepare_branch` | `branch` `base` |
+| `run_tirion` | `attempt` `exit` `class` `cost_usd` `files` |
+| `run_tests` | `exit` |
+| `commit_fix`, `push_branch` | `sha` |
+| `open_pr` | `pr` `url` `reused` |
+| `wait_for_gate` | `pr` `gate` `failed_conditions` `polls` |
+| `merge_pr` / `close_pr` | `pr` `sha` / `pr` `reason` |
+| `confirm_on_main` | `issue_status` |
+| `record_outcome` | `outcome` `reason` `spent_usd` |
+| `write_report` | `path` |
+
+Night-level events (`start`, `resume`, `stop`, `finish`) use the same format. Values are escaped onto one line and known secret values are removed.
+
+**No lost or doubled lines.** The line and its `seq` are saved in state first, then appended to the log. On restart, if the log does not contain that `seq`, the line is appended then.
+
+## 7. How a restart resumes
+
+This follows Omega cookbook recipe 39. The runner emits `workflow.checkpointed` after every step and waits for `onEvent`, so our saver finishes writing before the next step starts. `runner.resume(workflow, { input }, { checkpoint })` then continues from the checkpoint without re-running finished steps [checked].
+
+On start, `src/index.js`:
+
+1. Takes `state/night.lock`. If another live process holds it, exits. A lock left by a dead process is replaced.
+2. Reads `progress.json`. If it is unreadable, exits with an error; it never starts again from empty state.
+3. Stops a leftover Tirion process from the crashed run, after checking that the process id still belongs to it.
+4. Repairs the last log line if needed, and logs `resume`.
+5. If a fix is unfinished, resumes it. Otherwise picks the next issue, or goes to the report.
+
+An unfinished night is completed before a new one starts, and keeps its original budget and deadline.
+
+| Crash during | On restart |
+|---|---|
+| `run_tirion` | The old attempt's cost is counted, the tree is reset, and a new attempt starts (2 at most) |
+| `run_tests` or `commit_fix` | The tree is rebuilt from base plus patch. **Tirion is not called or paid for again** |
+| `push_branch` or `open_pr` | The existing remote branch or PR is found and reused |
+| `wait_for_gate` | Polling continues to the original deadline |
+| `merge_pr` | If GitHub says merged, that is recorded; otherwise the merge is tried again |
+| `write_report` | The same file is rewritten from the same state |
+
+Two Omega details shape this:
+
+- **The step in flight runs again**, because checkpoints are taken between steps [checked]. That is why section 4 has a "safe to repeat" column.
+- **No tool journal is configured.** With one, Omega refuses to re-run a started tool that is not marked idempotent [checked]. Without one it prints a single expected warning per process.
+
+Omega also refuses to resume if the workflow's structure has changed since the checkpoint [checked]. If that happens, the fix is recorded as `failed: workflow changed`. Do not deploy a new version mid-night.
+
+## 8. Safety limits
+
+The defaults are proposals and can be changed in `.env`.
+
+| Limit | Setting | Default | When reached |
+|---|---|---|---|
+| Fixes per night | `MAX_FIXES_PER_NIGHT` | 5 | No new fix starts; the report is written |
+| Spend per night | `NIGHT_BUDGET_USD` | 10 | Same |
+| Spend per fix | `FIX_BUDGET_USD` | 2 | Tirion stops; the fix fails |
+| Night length | `MAX_NIGHT_HOURS` | 8 | The current step finishes, then the report is written |
+| Tirion time | `TIRION_TIMEOUT_SECONDS` | 900 | Tirion is stopped; the fix fails |
+| Test time | `TEST_TIMEOUT_SECONDS` | 600 | Tests are stopped; the fix fails |
+| Gate wait | `GATE_TIMEOUT_SECONDS` | 900 | The PR is closed as `gate timeout` |
+| Diff size | `MAX_CHANGED_FILES` / `MAX_CHANGED_LINES` | 5 / 200 | The fix is rejected before tests |
+| Repeated faults | fixed | 3 in a row | The night stops, as something shared is broken |
+
+**Spending.** Tirion's own cap (`TIRION_SESSION_COST_CAP_USD`) does not count usage covered by a Claude subscription [checked]. So the crew also keeps its own total from each session's `cost.estimated_usd_micros`. If the cost is missing or incomplete, the full per-fix allowance is counted.
+
+**STOP file.** Create `STOP` in the repo root. The crew starts no further step, and interrupts the two long ones (`run_tirion`, `wait_for_gate`) within seconds. State is kept, any open PR stays open, and the report is written. Delete the file and run again to continue.
+
+**`--dry-run`.** Reads SonarQube, picks issues up to the limit, and prints what it would do. It does not clone, call Tirion, push, open PRs or merge. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
+
+**No questions to humans.**
+
+- Tirion runs with `fail-on-ask` and no standard input.
+- Git runs with `GIT_TERMINAL_PROMPT=0`.
+- Every Omega tool sets `approval: { mode: "never" }`, because Omega otherwise asks for approval of high-risk or destructive tools [checked]. The graph has no approval or wait steps.
+
+**Diff checks.** A fix is rejected if it is empty or too large, touches `.github/`, `sonar-project.properties` or `.env*`, deletes tests, or adds `NOSONAR` or another rule suppression. Those would hide an issue, not fix it.
+
+**Code guards, each with a test.**
+
+- The GitHub client refuses any push whose target is not `night-shift/*`.
+- The SonarQube client can only send GET requests, and only to the paths in section 9. It cannot change an issue or hotspot.
+
+**Secrets.** They come only from `.env`. Tirion and the target's tests run without `SONAR_TOKEN` or `GITHUB_TOKEN` in their environment. The GitHub token is never written into a remote URL or into `workdir/.git/config`. Issue text and target code are treated as untrusted input to the prompt.
+
+## 9. How SonarQube connects
+
+Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.us/api` for `us`. Authentication is `Authorization: Bearer <SONAR_TOKEN>` [checked].
+
+| Purpose | Request |
+|---|---|
+| List issues | `GET issues/search` with `componentKeys`, `organization`, `issueStatuses=OPEN`, `ps` (500 at most), `p` |
+| Re-check one issue | `GET issues/search?issues=<key>` |
+| Gate result | `GET qualitygates/project_status?projectKey=…&pullRequest=…` |
+| Gate fallback | `GET measures/component?component=…&pullRequest=…&metricKeys=quality_gate_details` |
+
+- **Gate rule:** only `OK` passes. `ERROR`, `WARN`, `NONE` and a timeout all close the PR.
+- **Right commit:** each fix branch is pushed once, so a PR has one analysis. We also require SonarQube's GitHub check on our commit to be complete before reading the gate. The check is documented as `SonarCloud Code Analysis`; the live name is **[to confirm]** in build step 5.
+- **Deprecation:** `project_status` is marked deprecated with no v2 replacement [checked], hence the fallback, which comes from a Sonar community post and is **[to confirm]** in build step 2.
+- **Rate limits:** on HTTP 429, wait and retry, within the step's deadline.
+
+**Target setup, done by a person once:** import the target into SonarQube Cloud, turn on PR analysis, and assign a quality gate. The free plan analyses only PRs aimed at the main branch [checked], which ours are. If the target is a fork, PRs are opened inside the fork, never against the original repo.
+
+**Our own repo** needs coverage, which automatic analysis does not support [checked]. So `ci.yml` runs lint, tests with coverage, then the Sonar scan, and automatic analysis must be off for this project.
+
+## 10. How Tirion connects
+
+`src/tools/tirion.js` starts Tirion with an argument list, never through a shell:
+
+```text
+TIRION_SESSION_COST_CAP_USD=<smaller of fix budget and night budget left>
+tirion --prompt "<fix instructions>"
+       --prompt-permission-mode fail-on-ask
+       --access workspace
+       --cd workdir/<target>
+       --timeout <seconds>
+       --session-id night-<nightId>-<issueKey>-a<attempt>
+       --result-file state/<issueKey>-a<attempt>.json
+       --no-memory-auto-save
+```
+
+All of these flags exist in the installed version, 0.5.0 [checked].
+
+- **Access:** `fail-on-ask` decides what happens when Tirion would ask; `--access` decides what makes it ask. `workspace` allows edits, builds and tests inside the clone, while destructive commands and most network requests ask, and therefore fail the run [checked].
+- **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files.
+- **Result:** exit 0 with classification `success` continues to the diff check. Exit 75 (connection lost) gets one new attempt. Anything else, including a refused permission or exit 143 (timeout), fails the fix, even if files were changed.
+- **Backstop:** the crew kills the process if it outlives its own `--timeout` by 60 seconds.
+- **Cost:** read with `tirion sessions show <session-id> --json`.
+
+## 11. Build order and open decisions
+
+Each step ends with passing tests. Tests use fake HTTP responses and a fake `tirion` program, so CI needs no keys.
+
+1. Project setup, `config`, `state`, `log`, `safety`, CI. Pin Omega 1.5.0 and Node `>=22.18.0`, which Omega requires [checked]; plain "22+" is not enough.
+2. `sonar` client and Scout. Check field names against the real project. `--dry-run` works from here.
+3. Workflow skeleton with fake steps, plus a test that kills the process during **every** step and proves nothing finished is repeated.
+4. `tirion` runner and Fixer.
+5. `github` client and Gatekeeper. One supervised fix, end to end.
+6. Reporter, then a full unattended night for the demo.
+
+| # | Decision | Plan assumes |
+|---|---|---|
+| 1 | Should any Omega agent use a model itself? | No. Picking, gating and reporting must be exact, and it saves keys and cost. If judges expect model-driven agents, the best place is an Omega agent that writes Fixer's instructions |
+| 2 | Which model runs Tirion overnight? The README says Gemini, but on this machine Google is not configured and the Claude plan is | Whatever Tirion is configured to use on the machine that runs the night |
+| 3 | What is the target repo and its test command? The README still has `FORK_LINK` | Set by `TARGET_REPO` and a new `TARGET_TEST_COMMAND` in `.env` |
+| 4 | Do we need `omega-sdk` and `omega-memory` directly? | No. `omega-core` has every API used here and installs `omega-memory` itself |
+
+The README says the crew leaves "reviewed pull requests". This plan merges passing PRs automatically, as the brief asks, so that line will need updating.
+
+## 12. Sources
+
+- Omega: types in `@future-agi/omega-core` 1.5.0; [recipe 39](https://docs.futureagi.com/docs/omega/cookbook/39-crash-safe-workflow/); [Resume after a crash](https://docs.futureagi.com/docs/omega/how-to/workflows/resume-after-a-crash/)
+- Tirion: `tirion --help` and bundled docs, version 0.5.0
+- SonarQube Cloud: [issue search](https://api-docs.sonarsource.com/content/cloud/v1/openapi/apiissues/api_issues_search); [gate status](https://api-docs.sonarsource.com/content/cloud/v1/openapi/apiqualitygates/api_qualitygates_project_status); [regions](https://api-docs.sonarsource.com/content/home/getting-started/choose-api); [PR analysis](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/pull-request-analysis); [automatic analysis](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/automatic-analysis); [gate fallback](https://community.sonarsource.com/t/deprecated-qualitygates-project-status-endpoint-has-no-v2-equivalent/181235)
+- GitHub: [pull request API](https://docs.github.com/en/rest/pulls/pulls)
