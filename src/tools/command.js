@@ -1,4 +1,15 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { CommandSubagentRunner, LocalSandbox, createShellSubagentProfile } from "@future-agi/omega-core";
+
+const execute = promisify(execFile);
+
+/** Runs a short command with its input closed, so it cannot wait for a person to type. */
+export function runCommand(command, args, options) {
+  const running = execute(command, args, options);
+  running.child.stdin?.end();
+  return running;
+}
 
 /**
  * Runs a program under Omega's subagent runner, as in cookbook recipe 52. It gets its own process

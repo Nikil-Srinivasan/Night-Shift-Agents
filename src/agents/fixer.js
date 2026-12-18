@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { BRANCH_PREFIX } from "../core/safety.js";
 import { defineStep } from "../core/step.js";
 import { runSupervised } from "../tools/command.js";
-import { BRANCH_PREFIX, clonePath, createGit, githubAuth, githubUrl } from "../tools/git.js";
+import { clonePath, createGit, githubAuth, githubUrl } from "../tools/git.js";
 import { createTirion } from "../tools/tirion.js";
 
 const TRAILER = "Night-Shift-Issue";

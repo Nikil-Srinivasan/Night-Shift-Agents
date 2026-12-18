@@ -37,8 +37,10 @@ function readNight(text) {
   for (const entry of night.entries) {
     const fix = entry.issue && fixOf(entry.issue);
     if (entry.event === "resume") night.restarts.push(entry);
-    else if (entry.event === "stop") night.stop = entry;
-    else if (entry.event === "fault") {
+    else if (entry.event === "stop") {
+      night.stop = entry;
+      if (fix) fix.stopped = entry;
+    } else if (entry.event === "fault") {
       night.faults.push(entry);
       if (fix) fix.fault = entry;
     } else if (entry.step === "check_main_gate") night.main = entry;
@@ -47,6 +49,9 @@ function readNight(text) {
   }
   return night;
 }
+
+/** Whether the STOP file interrupted this fix and nothing has ended it since. */
+const isPaused = (fix) => Boolean(fix.stopped && !fix.record_outcome && !fix.fault);
 
 /** Adds up the time between log lines, without the gaps between a crash and its restart. */
 function hoursWorked(entries) {
@@ -104,6 +109,11 @@ function gaveUpLine(fix) {
   return `${describeFix(fix)}: ${reason}, ${pullLink(fix)}${refs(pick, opened, fault, recorded)}`;
 }
 
+function pausedLine(fix) {
+  const { pick, open_pr: opened, stopped } = fix;
+  return `${describeFix(fix)}: paused before ${code(stopped.paused_before)}, ${pullLink(fix)}${refs(pick, opened, stopped)}`;
+}
+
 function needsHuman({ fixes, faults, main, unreadable }) {
   const lines = [];
   if (main?.main_gate !== "OK") lines.push(`Check the gate on main: ${mainGate(main)}`);
@@ -113,7 +123,9 @@ function needsHuman({ fixes, faults, main, unreadable }) {
   const abandoned = [];
   for (const fix of latest) {
     const { pick, open_pr: opened, confirm_on_main: confirmed, record_outcome: recorded } = fix;
-    if (recorded?.outcome !== "merged") {
+    if (isPaused(fix)) {
+      lines.push(`Delete the STOP file and run again to finish ${code(pick.issue)}${refs(fix.stopped)}`);
+    } else if (recorded?.outcome !== "merged") {
       abandoned.push(fix);
       if (!recorded && opened?.url) lines.push(`Check ${pullLink(fix)}: the log does not show it merged or closed${refs(opened)}`);
     } else if (recorded.reason) {
@@ -141,7 +153,8 @@ function section(title, lines) {
 export function renderReport(text, { title, logName }) {
   const night = readNight(text);
   const merged = night.fixes.filter((fix) => fix.record_outcome?.outcome === "merged");
-  const gaveUp = night.fixes.filter((fix) => !merged.includes(fix));
+  const paused = night.fixes.filter(isPaused);
+  const gaveUp = night.fixes.filter((fix) => !merged.includes(fix) && !paused.includes(fix));
   return [
     `# ${title}`,
     "",
@@ -153,6 +166,7 @@ export function renderReport(text, { title, logName }) {
     `- SonarQube gate on main: ${mainGate(night.main)}`,
     ...section(`Fixed and merged (${merged.length})`, merged.map(mergedLine)),
     ...section(`Tried and gave up (${gaveUp.length})`, gaveUp.map(gaveUpLine)),
+    ...(paused.length > 0 ? section(`Paused (${paused.length})`, paused.map(pausedLine)) : []),
     ...section(
       `Restarts (${night.restarts.length})`,
       night.restarts.map((entry) => `${entry.time}: ${code(entry.message)}${refs(entry)}`),

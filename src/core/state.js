@@ -15,6 +15,7 @@ export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) 
     attempted,
     current: null,
     checkpoint: null,
+    paused: null, // The `current` and `checkpoint` of a fix that the STOP file interrupted.
     log: { seq: 0, lastLine: null },
   };
 }

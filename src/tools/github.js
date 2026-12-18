@@ -1,24 +1,22 @@
-import { BRANCH_PREFIX, createGit, githubAuth, githubUrl } from "./git.js";
+import { assertFixBranch, assertSafeGithub } from "../core/safety.js";
+import { createGit, githubAuth, githubUrl } from "./git.js";
 import { requestJson } from "./http.js";
 
-const FIX_BRANCH = new RegExp(String.raw`^${BRANCH_PREFIX}\w[\w-]*$`);
 const COMMENT_MARKER = "<!-- tech-debt-night-crew -->";
-
-function assertFixBranch(branch) {
-  if (!FIX_BRANCH.test(branch)) throw new Error(`Refusing to push to ${JSON.stringify(branch)}: only ${BRANCH_PREFIX}* is allowed`);
-}
 
 /**
  * The target repository on GitHub. Git pushes can only reach the crew's own branches; the main branch
- * changes only through `mergePull`. `clone` is the local checkout, and `sleep` is replaced in tests.
+ * changes only through `mergePull`. A dry run can only read. `clone` is the local checkout, and `sleep`
+ * is replaced in tests.
  */
-export function createGithubClient({ token, repo, clone, remoteUrl = githubUrl(repo) }, { sleep } = {}) {
-  const git = createGit(clone);
+export function createGithubClient({ token, repo, clone, remoteUrl = githubUrl(repo), dryRun = false }, { sleep } = {}) {
+  const git = createGit(clone, { dryRun });
   const env = githubAuth(token);
   const owner = String(repo).split("/")[0];
 
-  const api = (method, path, body) =>
-    requestJson(`https://api.github.com/repos/${repo}${path}`, {
+  async function api(method, path, body) {
+    assertSafeGithub(method, path, { dryRun });
+    return requestJson(`https://api.github.com/repos/${repo}${path}`, {
       name: `GitHub ${method} ${path || "/"}`,
       method,
       headers: {
@@ -31,6 +29,7 @@ export function createGithubClient({ token, repo, clone, remoteUrl = githubUrl(r
       hint401: "check GITHUB_TOKEN",
       sleep,
     });
+  }
 
   /** The commit a branch points at on GitHub, or null when there is no such branch. */
   async function remoteCommit(branch) {

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -8,7 +7,7 @@ import { createReporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
 import { createLogger, logFile, repairLog } from "./core/log.js";
-import { stopReason } from "./core/safety.js";
+import { stopReason, stopRequested } from "./core/safety.js";
 import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
 import { createSonarClient } from "./tools/sonar.js";
@@ -16,7 +15,7 @@ import { createSonarClient } from "./tools/sonar.js";
 export const createCrew = ({ config, state, save, root, dryRun }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
   fixer: createFixerSteps({ config, state, save, root }),
-  gatekeeper: createGatekeeperSteps({ config, state, root }),
+  gatekeeper: createGatekeeperSteps({ config, state, root, dryRun }),
   reporter: createReporterSteps({ config, state, root, dryRun }),
 });
 
@@ -29,16 +28,19 @@ const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-$
  */
 function openState({ nightPath, stopPath, logPathOf, dryRun, limits, startedAt }) {
   const previous = loadState(nightPath);
-  const unfinished = previous?.status === "running";
+  const paused = previous?.status === "paused";
+  const unfinished = paused || previous?.status === "running";
   const attempted = { ...previous?.attempted };
   if (dryRun) {
-    const issueKey = unfinished && previous.current?.issueKey;
+    const issueKey = unfinished && (previous.paused?.current ?? previous.current)?.issueKey;
     if (issueKey) attempted[issueKey] = { nightId: previous.nightId, outcome: "unfinished" };
   } else {
-    if (unfinished && previous.checkpoint && !previous.stopReason && existsSync(stopPath)) {
+    const fixWaiting = paused || (unfinished && previous.checkpoint && !previous.stopReason);
+    if (fixWaiting && stopRequested(stopPath)) {
       throw new Error("A fix is unfinished and the STOP file is present. Delete STOP to resume it");
     }
     if (previous) repairLog(logPathOf(previous.nightId), previous.log);
+    if (paused) Object.assign(previous, previous.paused, { paused: null, status: "running", stopReason: null });
     if (unfinished) return previous;
   }
   return createState({
@@ -81,6 +83,7 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
   // A step's result, its checkpoint and its log line are stored in one save. Either the step is
   // finished and logged, or it runs again after a crash.
   let finishedStep = null;
+  let drain = null; // Aborting it makes Omega stop after the current step, in a state it can resume.
   const runner = createRunner(steps, (event) => {
     if (event.kind === "workflow.step.finished" && event.step.kind === "tool") {
       finishedStep = event.step;
@@ -103,13 +106,15 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
         ms: Date.parse(endedAt) - Date.parse(startedAt),
       });
       if (picks) print([`Next ${picks.length} to pick:`, ...formatPicks(picks)].join("\n"));
+      const stepsLeft = !event.checkpoint.nextNodeIds.includes("final");
+      if (stepsLeft && state.current.issueKey && stopRequested(stopPath)) drain.abort();
     }
   });
 
   const resumeWorkflow = async (workflow) => {
     const { checkpoint, current } = state;
     try {
-      return await runner.resume(workflow, { input: checkpoint.state.input }, { checkpoint });
+      return await runner.resume(workflow, { input: checkpoint.state.input, drain: drain.signal }, { checkpoint });
     } catch (error) {
       // Omega refuses a checkpoint that does not fit the workflow, before any step runs.
       if (current?.issueKey) {
@@ -127,13 +132,19 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
 
   // Clears the finished run in memory only: the caller saves that together with what comes next.
   const runWorkflow = async (workflow) => {
+    drain = new AbortController();
     const run = state.checkpoint
       ? await resumeWorkflow(workflow)
-      : await runner.run(workflow, { input: { nightId: state.nightId } });
-    const issue = state.current?.issueKey;
+      : await runner.run(workflow, { input: { nightId: state.nightId }, drain: drain.signal });
+    const { current, checkpoint } = state;
+    const issue = current?.issueKey;
     finishedStep = null;
     state.current = null;
     state.checkpoint = null;
+    if (run.status === "waiting" && drain.signal.aborted) {
+      state.paused = { current, checkpoint };
+      return run;
+    }
     state.faultsInARow = run.status === "succeeded" ? 0 : state.faultsInARow + 1;
     if (run.status !== "succeeded") {
       const failed = run.steps.find((step) => step.status === "failed");
@@ -148,27 +159,32 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
 
   const workflow = fixWorkflow(steps, { dryRun });
   while (!state.stopReason) {
-    // An unfinished fix is completed even if a limit has been reached since.
+    // An unfinished fix is completed even if a limit has been reached since. Only STOP pauses it.
     let reason = state.checkpoint
       ? null
       : stopReason({ state, limits: config.limits, stopPath, faultsInARow: state.faultsInARow, now: now() });
     if (!reason) {
       const run = await runWorkflow(workflow);
       const picked = run.steps.find((step) => step.nodeId === "pick_issue")?.output?.content?.status;
-      if (run.status === "succeeded" && picked !== "ok") {
+      if (state.paused) {
+        reason = "STOP file";
+      } else if (run.status === "succeeded" && picked !== "ok") {
         reason = { none: "no issues left", listed: "dry run" }[picked] ?? `pick_issue ${picked}`;
       }
     }
     if (reason) {
       state.stopReason = reason;
-      log({ event: "stop", reason });
+      const { current, checkpoint } = state.paused ?? {};
+      log({ event: "stop", reason, issue: current?.issueKey, paused_before: checkpoint?.nextNodeIds[0] });
     } else {
       saveState(statePath, state);
     }
   }
 
   const report = await runWorkflow(reportWorkflow(steps, { dryRun }));
-  state.status = report.status === "succeeded" ? "finished" : "failed";
+  // A paused fix must be found again by the next run, even if the report failed.
+  if (state.paused) state.status = "paused";
+  else state.status = report.status === "succeeded" ? "finished" : "failed";
   log({ event: "finish", status: state.status, fixes: state.totals.fixesStarted, spent_usd: state.totals.spentUsd });
   return state;
 }
@@ -189,7 +205,8 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
       return 1;
     }
     const state = await runNight({ config, dryRun, root, print });
-    return state.status === "finished" && state.stopReason !== "repeated faults" ? 0 : 1;
+    // A fault left over here is the report's: writing the report resets the count.
+    return state.faultsInARow === 0 && state.stopReason !== "repeated faults" ? 0 : 1;
   } catch (error) {
     printError(error.message);
     return 1;

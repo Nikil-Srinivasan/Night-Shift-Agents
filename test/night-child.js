@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.js";
 import { runNight } from "../src/index.js";
@@ -10,8 +10,8 @@ const effectsPath = (root) => join(root, "effects.txt");
 export const readEffects = (root) =>
   existsSync(effectsPath(root)) ? readFileSync(effectsPath(root), "utf8").trim().split("\n") : [];
 
-/** One issue to fix. Each step records its call; `crashAt` then kills this process inside that step. */
-export function nightWithOneIssue(root, { gate = "ok", crashAt } = {}) {
+/** One issue to fix. Each step records its call; `crashAt` then kills this process inside that step, and `stopAt` creates the STOP file. */
+export function nightWithOneIssue(root, { gate = "ok", crashAt, stopAt } = {}) {
   const results = {
     pick_issue: () => (readEffects(root).includes("record_outcome") ? { status: "none" } : { status: "ok", issueKey: "KEY-1" }),
     wait_for_gate: () => ({ status: gate }),
@@ -23,6 +23,7 @@ export function nightWithOneIssue(root, { gate = "ok", crashAt } = {}) {
         async () => {
           const result = results[name]?.() ?? { status: "ok" };
           appendFileSync(effectsPath(root), `${name}\n`);
+          if (name === stopAt) writeFileSync(join(root, "STOP"), "");
           if (name === crashAt) {
             process.kill(process.pid, "SIGKILL");
             await new Promise((resolve) => setTimeout(resolve, 10_000));

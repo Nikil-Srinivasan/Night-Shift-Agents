@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadState, saveState } from "../src/core/state.js";
@@ -106,6 +106,42 @@ test("a STOP file keeps an unfinished fix waiting, untouched", async (t) => {
   await assert.rejects(nightWithOneIssue(root), /Delete STOP/);
   assert.deepEqual(loadState(statePath(root)), before);
   assert.equal(readEffects(root).filter((name) => name === "push_branch").length, 1);
+});
+
+for (const step of MERGED.slice(0, -1)) {
+  test(`STOP during ${step}: that step finishes, the report is written, and the next run continues`, async (t) => {
+    const root = tempDir(t);
+    const done = MERGED.slice(0, MERGED.indexOf(step) + 1);
+    const next = MERGED[done.length];
+    const report = ENDING.slice(2);
+    const paused = await nightWithOneIssue(root, { stopAt: step });
+    assert.equal(paused.status, "paused");
+    assert.equal(paused.stopReason, "STOP file");
+    assert.equal(paused.faultsInARow, 0);
+    assert.deepEqual(readEffects(root), [...done, ...report]);
+    assert.match(readLog(root).join("\n"), new RegExp(`event=stop reason="STOP file" issue=KEY-1 paused_before=${next}$`, "m"));
+
+    const before = loadState(statePath(root));
+    await assert.rejects(nightWithOneIssue(root), /Delete STOP/);
+    assert.deepEqual(loadState(statePath(root)), before);
+
+    rmSync(join(root, "STOP"));
+    const state = await nightWithOneIssue(root);
+    assert.equal(state.status, "finished");
+    assert.equal(state.paused, null);
+    assert.equal(state.totals.fixesStarted, 1);
+    assert.equal(state.deadlineAt, paused.deadlineAt);
+    assert.deepEqual(readEffects(root), [...done, ...report, ...MERGED.slice(done.length), ...ENDING]);
+    assert.ok(readLog(root).some((line) => line.includes(`resumed at step ${next} of issue KEY-1`)));
+  });
+}
+
+test("STOP during the last step of a fix leaves nothing paused", async (t) => {
+  const root = tempDir(t);
+  const state = await nightWithOneIssue(root, { stopAt: "record_outcome" });
+  assert.equal(state.status, "finished");
+  assert.equal(state.stopReason, "STOP file");
+  assert.deepEqual(readEffects(root), [...MERGED, ...ENDING.slice(2)]);
 });
 
 test("a fix whose workflow changed is recorded as failed, not run again", async (t) => {

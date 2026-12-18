@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
-import { runSupervised } from "./command.js";
+import { runCommand, runSupervised } from "./command.js";
 
-const run = promisify(execFile);
 const CONNECTION_LOST = 75;
 const GRACE_SECONDS = 60; // Tirion stops itself at its own time limit; this is the backstop.
 
@@ -31,7 +28,7 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
   /** What a session cost in US dollars, or null when Tirion does not know the full cost. */
   async function readCost(sessionId) {
     try {
-      const { stdout } = await run(program, [...firstArgs, "sessions", "show", sessionId, "--json"], { timeout: 30_000 });
+      const { stdout } = await runCommand(program, [...firstArgs, "sessions", "show", sessionId, "--json"], { timeout: 30_000 });
       const { estimated_usd_micros: micros, pricing_coverage_unknown: incomplete } = JSON.parse(stdout).data.metadata.cost;
       return Number.isFinite(micros) && !incomplete ? micros / 1_000_000 : null;
     } catch {
@@ -77,7 +74,7 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
     /** Kills a Tirion that outlived a crashed night. Its unique session id proves the process is ours. */
     async stopLeftover(sessionId) {
       const find = () =>
-        run("pgrep", ["-f", "--", `--session-id ${sessionId}`]).then(
+        runCommand("pgrep", ["-f", "--", `--session-id ${sessionId}`]).then(
           ({ stdout }) => stdout.trim().split("\n").map(Number),
           (error) => {
             if (error.code === 1) return []; // No match.

@@ -41,11 +41,13 @@ export function createGatekeeperSteps({
   config,
   state,
   root,
+  dryRun = false,
   sonar = createSonarClient(config.sonar),
   github = createGithubClient({
     token: config.githubToken,
     repo: config.targetRepo,
     clone: clonePath(root, config.targetRepo),
+    dryRun,
   }),
   sleep = delay,
   now = () => new Date(),

@@ -84,6 +84,21 @@ test("an issue fixed after an error needs no decision, but the error is still sh
   assert.match(report, /## Needs a human\n\n- Look into this error in `open_pr`: `broken` \[2, 4\]\n$/);
 });
 
+test("a fix paused by the STOP file is not shown as given up, until it ends", () => {
+  const start = [
+    { step: "pick_issue", status: "ok", issue: "A" },
+    { event: "stop", reason: "STOP file", issue: "A", paused_before: "open_pr" },
+    { step: "check_main_gate", main_gate: "OK" },
+  ];
+  const report = render(...start);
+  assert.match(report, /## Tried and gave up \(0\)/);
+  assert.match(report, /## Paused \(1\)\n\n- `A` .*: paused before `open_pr`, no PR recorded \[1, 2\]\n/);
+  assert.match(report, /## Needs a human\n\n- Delete the STOP file and run again to finish `A` \[2\]\n$/);
+  const resumed = render(...start, { event: "resume", message: "m" }, { step: "record_outcome", issue: "A", outcome: "failed", reason: "r" });
+  assert.match(resumed, /## Tried and gave up \(1\)/);
+  assert.equal(resumed.includes("## Paused"), false);
+});
+
 test("a fix merged by a person despite the gate is pointed out", () => {
   const report = render(
     { step: "pick_issue", status: "ok", issue: "A" },

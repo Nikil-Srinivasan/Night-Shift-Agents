@@ -1,14 +1,14 @@
-import { execFile } from "node:child_process";
 import { dirname, resolve } from "node:path";
-import { promisify } from "node:util";
+import { assertSafeGit } from "../core/safety.js";
+import { runCommand } from "./command.js";
 
-const run = promisify(execFile);
 const TIMEOUT_MS = 10 * 60_000;
 
 // The target repo and Tirion can write to the clone, so nothing configured there may run a program.
-const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper="];
-
-export const BRANCH_PREFIX = "nightcrew/";
+// Signing could ask for a passphrase.
+const SAFE_CONFIG = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "credential.helper=", "commit.gpgSign=false"].flatMap(
+  (setting) => ["-c", setting],
+);
 
 export const githubUrl = (repo) => `https://github.com/${repo}.git`;
 
@@ -27,13 +27,15 @@ export function githubAuth(token) {
 
 /**
  * Returns `git(args, { env })`, which resolves to trimmed stdout and throws when git fails. It ignores
- * the machine's own git settings, never prompts, and never uses a repository above `cwd`.
+ * the machine's own git settings, never prompts, and never uses a repository above `cwd`. It refuses
+ * every push that could reach anything but a fix branch, and in a dry run every push.
  */
-export function createGit(cwd) {
+export function createGit(cwd, { dryRun = false } = {}) {
   const { PATH, HOME, TMPDIR } = process.env;
   return async function git(args, { env = {} } = {}) {
+    assertSafeGit(args, { dryRun });
     try {
-      const { stdout } = await run("git", [...SAFE_CONFIG, ...args], {
+      const { stdout } = await runCommand("git", [...SAFE_CONFIG, ...args], {
         cwd,
         timeout: TIMEOUT_MS,
         maxBuffer: 64 * 1024 * 1024,
@@ -42,6 +44,7 @@ export function createGit(cwd) {
           HOME,
           ...(TMPDIR && { TMPDIR }),
           GIT_TERMINAL_PROMPT: "0",
+          GIT_EDITOR: "true",
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_NOSYSTEM: "1",
           GIT_CEILING_DIRECTORIES: dirname(cwd),

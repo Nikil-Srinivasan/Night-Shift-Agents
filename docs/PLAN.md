@@ -48,7 +48,7 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 
 ## 4. The exact steps of one fix
 
-Before every step, `src/core/safety.js` checks the STOP file, deadline and budget.
+Before every fix, `src/core/safety.js` checks all limits. After every step of a fix, it checks the STOP file.
 
 | # | Step | What it does | Safe to repeat because |
 |---|---|---|---|
@@ -88,6 +88,7 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
   "attempted": { "<issueKey>": { "nightId": "...", "outcome": "merged", "reason": null, "prNumber": 12 } },
   "current": { "issueKey": "...", "lastStep": "open_pr" },
   "checkpoint": { "...": "latest Omega checkpoint for the current fix" },
+  "paused": null,
   "log": { "seq": 41, "lastLine": "..." }
 }
 ```
@@ -180,7 +181,7 @@ The defaults are proposals and can be changed in `.env`.
 | Fixes per night | `MAX_FIXES_PER_NIGHT` | 5 | No new fix starts; the report is written |
 | Spend per night | `NIGHT_BUDGET_USD` | 10 | Same |
 | Spend per fix | `FIX_BUDGET_USD` | 2 | Tirion stops; the fix fails |
-| Night length | `MAX_NIGHT_HOURS` | 8 | The current step finishes, then the report is written |
+| Night length | `MAX_NIGHT_HOURS` | 8 | No new fix starts; the fix in progress finishes, as each of its steps has its own time limit, then the report is written |
 | Tirion time | `TIRION_TIMEOUT_SECONDS` | 900 | Tirion is stopped; the fix fails |
 | Test time | `TEST_TIMEOUT_SECONDS` | 600 | Tests are stopped; the fix fails |
 | Gate wait | `GATE_TIMEOUT_SECONDS` | 900 | The PR is closed as `gate timeout` |
@@ -189,21 +190,22 @@ The defaults are proposals and can be changed in `.env`.
 
 **Spending.** Tirion's own cap (`TIRION_SESSION_COST_CAP_USD`) does not count usage covered by a Claude subscription [checked]. So the crew also keeps its own total from each session's `cost.estimated_usd_micros`. If the cost is missing or incomplete, the full per-fix allowance is counted.
 
-**STOP file.** Create `STOP` in the repo root. The crew starts no further step, and interrupts the two long ones (`run_tirion`, `wait_for_gate`) within seconds. State is kept, any open PR stays open, and the report is written. Delete the file and run again to continue. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
+**STOP file.** Create `STOP` in the repo root. The current step finishes, which can take as long as that step's time limit, and no further step of the fix starts. This uses the `drain` signal of Omega's runner [checked]. The fix is kept in `paused` in the state with `status: "paused"`, any open PR stays open, and the report is written. Delete the file and run again to continue the same night from the next step. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
 
-**`--dry-run`.** Reads SonarQube and prints the next 5 issues it would pick, skipping those real nights have tried. It does not clone, call Tirion, push, open PRs or merge. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
+**`--dry-run`.** Reads SonarQube and prints the next 5 issues it would pick, skipping those real nights have tried. It does not clone, call Tirion, push, open PRs or merge: its workflow has no such steps, and the git and GitHub clients also refuse every push and every change. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
 
 **No questions to humans.**
 
 - Tirion runs with `fail-on-ask` and no standard input.
-- Git runs with `GIT_TERMINAL_PROMPT=0`.
+- Git runs with `GIT_TERMINAL_PROMPT=0`, closed input, and no editor, credential helper or commit signing.
 - Every Omega tool sets `approval: { mode: "never" }`, because Omega otherwise asks for approval of high-risk or destructive tools [checked]. The graph has no approval or wait steps.
 
 **Diff checks.** A fix is rejected if it is empty or too large, touches `.github/`, `sonar-project.properties` or `.env*`, deletes tests, or adds `NOSONAR` or another rule suppression. Those would hide an issue, not fix it.
 
 **Code guards, each with a test.**
 
-- The GitHub client refuses any push whose target is not `nightcrew/*`.
+- Every git command passes `assertSafeGit`. It refuses any push that does not name a `nightcrew/*` branch in full, every force, `--all` or `--mirror` push, and any git command the crew does not use.
+- Every GitHub request passes `assertSafeGithub`. The only changes allowed are opening, closing, commenting on and merging a PR.
 - The SonarQube client can only send GET requests, and only to the paths in section 9. It cannot change an issue or hotspot.
 
 **Secrets.** They come only from `.env`. Tirion and the target's tests run without `SONAR_TOKEN` or `GITHUB_TOKEN` in their environment. The GitHub token is never written into a remote URL or into `workdir/.git/config`. Issue text and target code are treated as untrusted input to the prompt.

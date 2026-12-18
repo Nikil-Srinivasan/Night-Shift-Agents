@@ -55,6 +55,17 @@ test("--dry-run skips issues real nights tried or are fixing, and leaves their s
   assert.deepEqual(loadState(path), real);
 });
 
+test("--dry-run skips the issue of a paused night", async (t) => {
+  const root = rootWithSonar(t);
+  mockFetch(t, () => issuesPage(["A", "B"].map((key) => sonarIssue(key))));
+  const real = createState({ nightId: "2026-12-17", startedAt: "a", deadlineAt: "b" });
+  Object.assign(real, { status: "paused", paused: { current: { issueKey: "A" }, checkpoint: {} } });
+  saveState(join(root, "state", "progress.json"), real);
+  const lines = [];
+  assert.equal(await main(["--dry-run"], { root, print: (line) => lines.push(line), printError: print }), 0);
+  assert.match(lines[2], /^Next 1 to pick:\n1\. .* B "Remove it."$/);
+});
+
 test("--dry-run fails without SonarQube settings, or when SonarQube refuses the token", async (t) => {
   const requests = mockFetch(t, () => new Response("", { status: 401 }));
   const empty = tempDir(t);
