@@ -44,7 +44,7 @@ export function loadState(path) {
 
 /** Says where an unfinished night continues, for the log. */
 export function describeResume({ checkpoint, current, stopReason }) {
-  if (!checkpoint) return stopReason ? "resumed at step write_report" : "resumed between fixes";
+  if (!checkpoint) return stopReason ? "resumed at step check_main_gate" : "resumed between fixes";
   const step = checkpoint.nextNodeIds[0] ?? "final";
   return `resumed at step ${step}${current?.issueKey ? ` of issue ${current.issueKey}` : ""}`;
 }

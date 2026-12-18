@@ -62,11 +62,20 @@ test("a filled in .env is read without changing process.env", (t) => {
   assert.notEqual(process.env.SONAR_TOKEN, "fake-sonar");
 });
 
+test("the Discord webhook is optional and kept out of the log", (t) => {
+  assert.equal(load(t, "").discordWebhookUrl, undefined);
+  const url = "https://discord.com/api/webhooks/1/fake-hook";
+  const config = load(t, `DISCORD_WEBHOOK_URL=${url}`);
+  assert.equal(config.discordWebhookUrl, url);
+  assert.deepEqual(config.secrets, [url]);
+});
+
 test("invalid settings are refused by name", (t) => {
   for (const value of ["0", "-1", "lots", "1.5", "Infinity"]) {
     assert.throws(() => load(t, `MAX_FIXES_PER_NIGHT=${value}`), /MAX_FIXES_PER_NIGHT must be a positive whole number/);
   }
   assert.throws(() => load(t, "NIGHT_BUDGET_USD=-2"), /NIGHT_BUDGET_USD must be a positive number/);
+  assert.throws(() => load(t, "DISCORD_WEBHOOK_URL=https://evil.invalid/api/webhooks/1/x"), /^Error: DISCORD_WEBHOOK_URL must be a Discord webhook address$/);
   assert.throws(() => load(t, "SONAR_REGION=au"), /SONAR_REGION/);
   assert.throws(() => load(t, "TARGET_REPO=https://github.com/owner/repo"), /TARGET_REPO/);
 });

@@ -2,7 +2,7 @@
 
 Overnight, four Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
 
-Scout, Fixer, Gatekeeper, state, log and resume are built; the Reporter is not. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
+All four agents, state, log and resume are built. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
 
 ## 1. Words used here
 
@@ -22,7 +22,8 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
                                                       \ close_pr
     (all paths) record_outcome
   Omega workflow "morning-report"
-    Reporter    write_report
+    Gatekeeper  check_main_gate
+    Reporter    write_report > post_report
 ```
 
 - The outer loop is plain JavaScript, with **one workflow run per fix**. This keeps each checkpoint small and well under Omega's default limit of 64 supersteps per run [checked].
@@ -37,11 +38,13 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 | **Scout** | Reads open issues, drops those already tried, picks the next one | Writes anything to SonarQube |
 | **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
 | **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
-| **Reporter** | Writes `reports/morning-YYYY-MM-DD.md` from `runs/` and `state/` | Calls the network or a model, or fills in missing facts |
+| **Reporter** | Writes `reports/morning-<nightId>.md` from the night's log, and optionally posts it to Discord | Calls a model, looks anything up, or fills in missing facts |
 
 **Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. An effort of `0min` means SonarQube has no estimate, so it sorts last within its severity. The field names `impacts`, `effort` and `textRange` match a real response [checked].
 
-**Reporter's rule.** Every number comes from a state field or log line. A missing value prints as `not recorded`. The report lists merged, closed, failed and skipped issues with PR links and reasons, spend, stop reason, and any restarts.
+**Reporter's rule.** Every fact comes from the log and ends with its line numbers there, such as `[8, 12]`; state only says which night it is. A missing value prints as `not recorded`. The report gives hours worked (without the gaps before restarts), stop reason, spend, the gate on main, issues merged, issues given up with the reason, restarts, and what needs a human. Runs started on the same date share one log and one report.
+
+**Discord.** If `DISCORD_WEBHOOK_URL` is set in `.env`, `post_report` sends the report there, cut to Discord's 2,000 characters. A failure is logged and does not fail the night. A crash during this step can post twice.
 
 ## 4. The exact steps of one fix
 
@@ -103,7 +106,9 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
 | `merge_pr` / `close_pr` | outcome; after a merge also the merge commit and the deadline for `confirm_on_main` |
 | `confirm_on_main` | `fixed`, `still open` or `not confirmed` |
 | `record_outcome` | nothing; the outcome, reason, PR, gate and failed conditions go to `attempted`, and `current` and `checkpoint` are cleared |
-| `write_report` | top level: `reportDate`, report path, `status: "finished"` |
+| `check_main_gate` | nothing; the result is only logged |
+| `write_report` | top level: `reportDate` |
+| `post_report` | nothing; then the night ends with `status: "finished"` |
 
 `attempted` survives from night to night, so an issue that failed is not retried until someone removes its entry. Secrets are never put in step outputs, because Omega checkpoints store those as plain text [checked].
 
@@ -117,7 +122,7 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 
 | Step | Extra fields |
 |---|---|
-| `pick_issue` | `rule` `severity` `effort` `candidates` `skipped` |
+| `pick_issue` | `rule` `severity` `effort` `file` `line` `candidates` `skipped` |
 | `prepare_branch` | `branch` `base` `reused` |
 | `run_tirion` | `attempt` `exit` `class` `cost_usd` `files` |
 | `run_tests` | `exit` |
@@ -127,7 +132,9 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | `merge_pr` / `close_pr` | `pr` `sha` / `pr` `outcome` `reason` |
 | `confirm_on_main` | `issue_status` `polls` |
 | `record_outcome` | `outcome` `reason` `pr` `spent_usd` |
+| `check_main_gate` | `main_gate` `main_sha` `failed_conditions`, or `reason` |
 | `write_report` | `path` |
+| `post_report` | `reason`, if it failed |
 
 The Fixer's lines also carry the handoff, such as `message="Fixer handed js:S1481 in src/cart.js to Tirion -> tests passed -> committed"`. Failures end in `-> tests failed (exit 1) -> discarded`.
 
@@ -211,7 +218,7 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 | Tell a clean project from an unknown one, as both give an empty issue list [checked] | `GET components/show?component=…` |
 | Re-check one issue | `GET issues/search?issues=<key>` |
 | Which commit of a PR was analysed | `GET project_pull_requests/list?project=…` |
-| Gate result | `GET qualitygates/project_status?projectKey=…&pullRequest=…` |
+| Gate result | `GET qualitygates/project_status?projectKey=…&pullRequest=…`, without `pullRequest` for `main` |
 | Which commit of `main` was analysed | `GET project_branches/list?project=…` |
 
 - **Gate rule:** only `OK` passes. `ERROR`, `WARN`, `NONE` and a timeout all close the PR.

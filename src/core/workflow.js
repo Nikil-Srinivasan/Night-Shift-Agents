@@ -25,7 +25,13 @@ const DRY_RUN_ROUTES = [
   ["record_outcome", "final"],
 ];
 
-const REPORT_ROUTES = [["write_report", "final"]];
+const REPORT_ROUTES = [
+  ["check_main_gate", "write_report"],
+  ["write_report", "post_report"],
+  ["post_report", "final"],
+];
+
+const DRY_RUN_REPORT_ROUTES = [["write_report", "final"]];
 
 function buildWorkflow(id, name, routes, steps) {
   const byName = new Map(steps.map((step) => [step.name, step]));
@@ -52,7 +58,8 @@ function buildWorkflow(id, name, routes, steps) {
 export const fixWorkflow = (steps, { dryRun = false } = {}) =>
   buildWorkflow("fix-one-issue", "Fix one issue", dryRun ? DRY_RUN_ROUTES : FIX_ROUTES, steps);
 
-export const reportWorkflow = (steps) => buildWorkflow("morning-report", "Morning report", REPORT_ROUTES, steps);
+export const reportWorkflow = (steps, { dryRun = false } = {}) =>
+  buildWorkflow("morning-report", "Morning report", dryRun ? DRY_RUN_REPORT_ROUTES : REPORT_ROUTES, steps);
 
 /** `onEvent` is awaited by Omega, so what it saves is on disk before the next step starts. */
 export function createRunner(steps, onEvent) {

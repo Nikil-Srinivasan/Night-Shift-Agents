@@ -1,6 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, truncateSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { saveState } from "./state.js";
+
+export const logFile = (root, nightId, dryRun) => join(root, "runs", `${dryRun ? "dry-run" : "night-shift"}-${nightId}.log`);
 
 function formatValue(value, secrets) {
   let text = String(value);
@@ -14,6 +16,22 @@ export function formatLine(timestamp, fields, secrets = []) {
     .filter(([, value]) => value !== undefined && value !== null)
     .map(([key, value]) => `${key}=${formatValue(value, secrets)}`);
   return [timestamp, ...pairs].join(" ");
+}
+
+/** Reads a line back as `{ time, ...fields }`, all strings. Returns null for a line this log did not write. */
+export function parseLine(line) {
+  const [time] = line.split(" ", 1);
+  const rest = line.slice(time.length);
+  if (Number.isNaN(Date.parse(time)) || !/^(?: \w+=(?:"(?:[^"\\]|\\.)*"|[^\s"=\\]+))+$/.test(rest)) return null;
+  const entry = { time };
+  try {
+    for (const [, key, value] of rest.matchAll(/ (\w+)=("(?:[^"\\]|\\.)*"|[^\s"=\\]+)/g)) {
+      entry[key] = value.startsWith('"') ? JSON.parse(value) : value;
+    }
+  } catch {
+    return null;
+  }
+  return entry;
 }
 
 /**

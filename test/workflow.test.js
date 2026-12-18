@@ -69,5 +69,6 @@ test("a resume from any saved checkpoint runs only the steps after it", async ()
 });
 
 test("the report workflow writes the report", async () => {
-  assert.deepEqual(await stepsRun(reportWorkflow), ["write_report"]);
+  assert.deepEqual(await stepsRun(reportWorkflow), ["check_main_gate", "write_report", "post_report"]);
+  assert.deepEqual(await stepsRun((steps) => reportWorkflow(steps, { dryRun: true })), ["write_report"]);
 });

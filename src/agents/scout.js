@@ -66,8 +66,8 @@ export function createScoutSteps({ sonar, state, dryRun }) {
         if (untried.length === 0) return { status: "none", log: counts };
         if (dryRun) return { status: "listed", log: counts, picks: untried.slice(0, DRY_RUN_PICKS).map(describeIssue) };
         const issue = describeIssue(untried[0]);
-        const { rule, severity, effort } = issue;
-        return { status: "ok", log: { rule, severity, effort, ...counts }, ...issue };
+        const { rule, severity, effort, file, startLine: line } = issue;
+        return { status: "ok", log: { rule, severity, effort, file, line, ...counts }, ...issue };
       },
     }),
   ];

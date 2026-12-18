@@ -56,7 +56,7 @@ test("the picked issue carries what the Fixer needs and what the log shows", asy
   ];
   assert.deepEqual(await pick(issues, { attempted: { TRIED: { outcome: "closed" } } }), {
     status: "ok",
-    log: { rule: "javascript:S1481", severity: "MEDIUM", effort: "5min", candidates: 2, skipped: 1 },
+    log: { rule: "javascript:S1481", severity: "MEDIUM", effort: "5min", file: "src/a.js", line: 3, candidates: 2, skipped: 1 },
     issueKey: "NEXT",
     rule: "javascript:S1481",
     message: "Remove it.",

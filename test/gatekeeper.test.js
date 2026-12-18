@@ -351,6 +351,20 @@ test("after a merge, an issue can be still open or not confirmed", async (t) => 
   assert.equal(result.issueStatus, "not confirmed");
 });
 
+test("the gate on main is logged for the report, and an outage does not stop the report", async (t) => {
+  const f = setup(t);
+  Object.assign(f.world, { gate: "ERROR", conditions: [OK_CONDITION, BAD_CONDITION] });
+  assert.deepEqual(await f.run("check_main_gate"), {
+    status: "ok",
+    log: { main_gate: "ERROR", main_sha: "merge-sha-12", failed_conditions: BAD_TEXT },
+  });
+  assert.equal(f.requests.at(-1).url.searchParams.has("pullRequest"), false);
+  f.world.overrides["qualitygates/project_status"] = () => new Response("", { status: 503 });
+  const down = await f.run("check_main_gate");
+  assert.equal(down.status, "failed");
+  assert.match(down.log.reason, /HTTP 503/);
+});
+
 test("in a night, each Gatekeeper step is saved and logged", async (t) => {
   const f = setup(t);
   Object.assign(f.world, { gate: "ERROR", conditions: [BAD_CONDITION] });

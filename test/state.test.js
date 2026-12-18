@@ -30,7 +30,7 @@ test("the resume point names the step and issue when they are known", () => {
   assert.equal(describeResume({ checkpoint: at(["open_pr"]), current: { issueKey: "K" } }), "resumed at step open_pr of issue K");
   assert.equal(describeResume({ checkpoint: at([]), current: { issueKey: "K" } }), "resumed at step final of issue K");
   assert.equal(describeResume({ checkpoint: at(["pick_issue"]), current: null }), "resumed at step pick_issue");
-  assert.equal(describeResume({ checkpoint: null, stopReason: "max fixes" }), "resumed at step write_report");
+  assert.equal(describeResume({ checkpoint: null, stopReason: "max fixes" }), "resumed at step check_main_gate");
   assert.equal(describeResume({ checkpoint: null, stopReason: null }), "resumed between fixes");
 });
 

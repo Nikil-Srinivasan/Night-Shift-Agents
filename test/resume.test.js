@@ -20,7 +20,7 @@ const TO_GATE = [
 const MERGED = [...TO_GATE, "merge_pr", "confirm_on_main", "record_outcome"];
 const CLOSED = [...TO_GATE, "close_pr", "record_outcome"];
 // After the only fix, Scout finds nothing and the report is written.
-const ENDING = ["pick_issue", "record_outcome", "write_report"];
+const ENDING = ["pick_issue", "record_outcome", "check_main_gate", "write_report", "post_report"];
 
 const statePath = (root) => join(root, "state", "progress.json");
 
@@ -41,7 +41,9 @@ function readLog(root) {
 const crashes = [
   ...MERGED.map((step) => [step, "ok", MERGED]),
   ["close_pr", "failed", CLOSED],
+  ["check_main_gate", "ok", MERGED],
   ["write_report", "ok", MERGED],
+  ["post_report", "ok", MERGED],
 ];
 for (const [step, gate, path] of crashes) {
   test(`killed during ${step}: only that step runs again`, async (t) => {
@@ -60,7 +62,7 @@ for (const [step, gate, path] of crashes) {
     assert.equal(state.deadlineAt, before.deadlineAt);
 
     const log = readLog(root);
-    const picked = step !== "pick_issue" && step !== "write_report";
+    const picked = step !== "pick_issue" && path.includes(step);
     const message = `resumed at step ${step}${picked ? " of issue KEY-1" : ""}`;
     assert.equal(log.filter((line) => line.includes(`event=resume message="${message}"`)).length, 1);
     log.forEach((line, index) => assert.match(line, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z seq=${index + 1} `)));

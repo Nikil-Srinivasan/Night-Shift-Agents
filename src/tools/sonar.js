@@ -51,12 +51,8 @@ export function createSonarClient({ token, org, projectKey, region }, { sleep } 
     return [...issues.values()];
   }
 
-  /** The gate result of a pull request, or null until SonarQube has analysed exactly this commit. */
-  async function pullRequestGate(prNumber, commitSha) {
-    const { pullRequests } = await get("project_pull_requests/list", { project: projectKey });
-    const analysed = pullRequests.find(({ key }) => key === String(prNumber));
-    if (analysed?.commit?.sha !== commitSha) return null;
-    const { projectStatus } = await get("qualitygates/project_status", { projectKey, pullRequest: prNumber });
+  async function gateResult(params) {
+    const { projectStatus } = await get("qualitygates/project_status", { projectKey, ...params });
     const failedConditions = (projectStatus.conditions ?? [])
       .filter(({ status }) => status !== "OK")
       .map(({ metricKey, actualValue, comparator, errorThreshold }) => ({
@@ -67,10 +63,24 @@ export function createSonarClient({ token, org, projectKey, region }, { sleep } 
     return { gate: projectStatus.status, failedConditions };
   }
 
+  /** The gate result of a pull request, or null until SonarQube has analysed exactly this commit. */
+  async function pullRequestGate(prNumber, commitSha) {
+    const { pullRequests } = await get("project_pull_requests/list", { project: projectKey });
+    const analysed = pullRequests.find(({ key }) => key === String(prNumber));
+    if (analysed?.commit?.sha !== commitSha) return null;
+    return gateResult({ pullRequest: prNumber });
+  }
+
   /** The commit of the latest analysis of the main branch. */
   async function mainCommit() {
     const { branches } = await get("project_branches/list", { project: projectKey });
     return branches.find(({ isMain }) => isMain)?.commit?.sha ?? null;
+  }
+
+  /** The gate result of the main branch, and the commit it belongs to. */
+  async function mainGate() {
+    const commitSha = await mainCommit();
+    return { ...(await gateResult({})), commitSha };
   }
 
   /** For example OPEN or FIXED; null when SonarQube no longer knows the issue. */
@@ -79,5 +89,5 @@ export function createSonarClient({ token, org, projectKey, region }, { sleep } 
     return issues[0]?.issueStatus ?? null;
   }
 
-  return { get, searchOpenIssues, pullRequestGate, mainCommit, issueStatus };
+  return { get, searchOpenIssues, pullRequestGate, mainCommit, mainGate, issueStatus };
 }

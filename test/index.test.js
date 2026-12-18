@@ -30,7 +30,8 @@ test("--dry-run lists the next 5 issues, and writes only dry-run files", async (
   const [list] = lines.splice(2, 1);
   assert.match(list, /^Next 5 to pick:\n/);
   assert.deepEqual(list.split("\n").slice(1).map((line) => line.split(" ")[5]), ["A", "B", "C", "D", "E"]);
-  assert.deepEqual(readdirSync(root).sort(), [".env", "runs", "state"]);
+  assert.deepEqual(readdirSync(root).sort(), [".env", "reports", "runs", "state"]);
+  assert.deepEqual(readdirSync(join(root, "reports")).map((name) => name.replace(/\d{4}-\d\d-\d\d/, "DATE")), ["dry-run-DATE.md"]);
   assert.deepEqual(readdirSync(join(root, "state")), ["dry-run-progress.json"]);
   const state = loadState(join(root, "state", "dry-run-progress.json"));
   assert.equal(state.status, "finished");
@@ -87,15 +88,33 @@ test("a night saves the picked issue and logs why it was picked", async (t) => {
   await night(root, { crew, print: (line) => lines.push(line) });
   assert.equal(saved.current.issueKey, "A");
   assert.equal(saved.current.file, "src/a.js");
-  assert.match(lines[1], /issue=A status=ok rule=javascript:S1481 severity=MEDIUM effort=5min candidates=1 skipped=0 ms=/);
+  assert.match(lines[1], /issue=A status=ok rule=javascript:S1481 severity=MEDIUM effort=5min file=src\/a.js line=3 candidates=1 skipped=0 ms=/);
 });
 
-test("a real night is refused while the agents are placeholders", async (t) => {
-  const root = tempDir(t);
+test("a real night is refused until every required setting is filled in", async (t) => {
+  const root = rootWithSonar(t);
   const errors = [];
   assert.equal(await main([], { root, print, printError: (line) => errors.push(line) }), 1);
-  assert.match(errors.join(), /Only --dry-run works/);
-  assert.deepEqual(readdirSync(root), []);
+  assert.match(errors.join(), /GITHUB_TOKEN.*A real night needs every one/);
+  assert.deepEqual(readdirSync(root), [".env"]);
+});
+
+test("a real night ends with a report, here stopped before any fix", async (t) => {
+  const root = rootWithSonar(t);
+  writeFileSync(join(root, ".env"), `${SONAR_ENV}GITHUB_TOKEN=fake-github\nTARGET_REPO=owner/shop\nTARGET_TEST_COMMAND=true\n`);
+  writeFileSync(join(root, "STOP"), "");
+  mockFetch(t, (url) =>
+    url.pathname.endsWith("/project_branches/list")
+      ? Response.json({ branches: [{ isMain: true, commit: { sha: "abc" } }] })
+      : Response.json({ projectStatus: { status: "OK" } }),
+  );
+  assert.equal(await main([], { root, print, printError: print }), 0);
+  const { nightId, reportDate, status } = loadState(join(root, "state", "progress.json"));
+  assert.equal(status, "finished");
+  assert.equal(reportDate, nightId);
+  const report = readFileSync(join(root, "reports", `morning-${nightId}.md`), "utf8");
+  assert.match(report, /Stopped because: `STOP file` \[2\]/);
+  assert.match(report, /SonarQube gate on main: `OK` at commit `abc` \[3\]/);
 });
 
 test("unknown flags and bad settings exit with an error", async (t) => {

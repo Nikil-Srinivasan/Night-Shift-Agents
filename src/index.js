@@ -4,10 +4,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createFixerSteps } from "./agents/fixer.js";
 import { createGatekeeperSteps } from "./agents/gatekeeper.js";
-import { reporterSteps } from "./agents/reporter.js";
+import { createReporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
-import { createLogger, repairLog } from "./core/log.js";
+import { createLogger, logFile, repairLog } from "./core/log.js";
 import { stopReason } from "./core/safety.js";
 import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
@@ -17,7 +17,7 @@ export const createCrew = ({ config, state, save, root, dryRun }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
   fixer: createFixerSteps({ config, state, save, root }),
   gatekeeper: createGatekeeperSteps({ config, state, root }),
-  reporter: reporterSteps,
+  reporter: createReporterSteps({ config, state, root, dryRun }),
 });
 
 const pad = (number) => String(number).padStart(2, "0");
@@ -66,7 +66,7 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
   const nightPath = join(root, "state", "progress.json");
   const statePath = dryRun ? join(root, "state", "dry-run-progress.json") : nightPath;
   const stopPath = join(root, "STOP");
-  const logPathOf = (nightId) => join(root, "runs", `${dryRun ? "dry-run" : "night-shift"}-${nightId}.log`);
+  const logPathOf = (nightId) => logFile(root, nightId, dryRun);
   const state = openState({ nightPath, stopPath, logPathOf, dryRun, limits: config.limits, startedAt: now() });
   const logPath = logPathOf(state.nightId);
   const writeLine = createLogger({ logPath, statePath, state, secrets: config.secrets, now });
@@ -167,7 +167,7 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
     }
   }
 
-  const report = await runWorkflow(reportWorkflow(steps));
+  const report = await runWorkflow(reportWorkflow(steps, { dryRun }));
   state.status = report.status === "succeeded" ? "finished" : "failed";
   log({ event: "finish", status: state.status, fixes: state.totals.fixesStarted, spent_usd: state.totals.spentUsd });
   return state;
@@ -178,16 +178,17 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
   try {
     const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean", default: false } } });
     const config = loadConfig(join(root, ".env"));
-    if (!values["dry-run"]) {
-      printError("Only --dry-run works so far: the Reporter is a placeholder (docs/PLAN.md, section 11).");
-      return 1;
-    }
+    const dryRun = values["dry-run"];
     if (config.missing.length > 0) printError(`Not set in .env: ${config.missing.join(", ")}`);
     if (config.missing.some((name) => name.startsWith("SONAR_"))) {
       printError("Scout cannot read issues until every SONAR_ setting is filled in.");
       return 1;
     }
-    const state = await runNight({ config, dryRun: true, root, print });
+    if (!dryRun && config.missing.length > 0) {
+      printError("A real night needs every one of these settings. --dry-run needs only the SONAR_ ones.");
+      return 1;
+    }
+    const state = await runNight({ config, dryRun, root, print });
     return state.status === "finished" && state.stopReason !== "repeated faults" ? 0 : 1;
   } catch (error) {
     printError(error.message);

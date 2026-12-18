@@ -2,13 +2,22 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createLogger, formatLine, repairLog } from "../src/core/log.js";
+import { createLogger, formatLine, parseLine, repairLog } from "../src/core/log.js";
 import { createState, loadState } from "../src/core/state.js";
 import { tempDir } from "./helpers.js";
 
 test("values stay on one line and secrets are removed", () => {
   const line = formatLine("T", { a: 1, b: "two words\nand=more", c: "x-hunter2-y", d: undefined, e: null }, ["hunter2"]);
   assert.equal(line, String.raw`T a=1 b="two words\nand=more" c=x-[removed]-y`);
+});
+
+test("a written line reads back the same, and anything else is refused", () => {
+  const time = "2026-12-18T22:00:00.000Z";
+  const fields = { a: "1", b: 'say "hi" \\ two=2\nnext', c: "", url: "https://x.invalid/a?b" };
+  assert.deepEqual(parseLine(formatLine(time, fields)), { time, ...fields });
+  for (const line of ["", "garbage", time, `${time} a=1 b`, `${time} a="open`, `${time} a="\\x"`, "yesterday a=1"]) {
+    assert.equal(parseLine(line), null, line);
+  }
 });
 
 test("repair restores a missing or half-written last line, once", (t) => {

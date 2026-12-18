@@ -292,7 +292,10 @@ test("in a night, a failed fix is logged and recorded so it is not picked again"
       pick_issue: () => (options.state.attempted["KEY-1"] ? { status: "none" } : { status: "ok", ...ISSUE }),
     }),
     fixer: f.stepsFor(options),
-    gatekeeper: createGatekeeperSteps(options),
+    gatekeeper: createGatekeeperSteps({
+      ...options,
+      sonar: { mainGate: async () => ({ gate: "OK", failedConditions: [], commitSha: null }) },
+    }),
   });
   const root = join(f.root, "night");
   const state = await runNight({ config: f.config, dryRun: false, root, crew, print: (line) => lines.push(line) });

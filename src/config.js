@@ -35,6 +35,8 @@ function readLimit(values, name) {
   return value;
 }
 
+const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
+
 /**
  * Reads settings from the .env file only. They are not copied into process.env, so programs the
  * crew starts do not inherit the tokens. `missing` lists required settings that are not filled in.
@@ -52,6 +54,11 @@ export function loadConfig(envPath = ".env") {
   if (targetRepo && !/^[\w.-]+\/[\w.-]+$/.test(targetRepo)) {
     throw new Error("TARGET_REPO must look like owner/name");
   }
+  // Optional. Whoever has this address can post to the channel, so it is a secret.
+  const discordWebhookUrl = read("DISCORD_WEBHOOK_URL");
+  if (discordWebhookUrl && !DISCORD_WEBHOOK.test(discordWebhookUrl)) {
+    throw new Error("DISCORD_WEBHOOK_URL must be a Discord webhook address");
+  }
 
   return {
     sonar: {
@@ -63,8 +70,9 @@ export function loadConfig(envPath = ".env") {
     githubToken: read("GITHUB_TOKEN"),
     targetRepo,
     targetTestCommand: read("TARGET_TEST_COMMAND"),
+    discordWebhookUrl,
     limits: Object.fromEntries(Object.keys(LIMITS).map((name) => [LIMITS[name][0], readLimit(values, name)])),
-    secrets: [read("SONAR_TOKEN"), read("GITHUB_TOKEN")].filter(Boolean),
+    secrets: [read("SONAR_TOKEN"), read("GITHUB_TOKEN"), discordWebhookUrl].filter(Boolean),
     missing: REQUIRED.filter((name) => !read(name)),
   };
 }

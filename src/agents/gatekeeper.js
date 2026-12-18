@@ -190,6 +190,17 @@ export function createGatekeeperSteps({
     return { status: "ok", log: { outcome, reason, pr: prNumber, spent_usd: state.totals.spentUsd } };
   }
 
+  /** Logs the gate of the main branch for the report. A failure is logged too: the report must still be written. */
+  async function checkMainGate() {
+    try {
+      const { gate, failedConditions, commitSha } = await sonar.mainGate();
+      const failed = describeConditions(failedConditions);
+      return { status: "ok", log: { main_gate: gate, main_sha: commitSha?.slice(0, 12), failed_conditions: failed || null } };
+    } catch (error) {
+      return { status: "failed", log: { reason: error.message } };
+    }
+  }
+
   return [
     defineStep({ name: "push_branch", description: "Push the fix branch.", execute: pushBranch }),
     defineStep({ name: "open_pr", description: "Open a pull request, or reuse the existing one.", execute: openPull }),
@@ -198,5 +209,6 @@ export function createGatekeeperSteps({
     defineStep({ name: "close_pr", description: "Close the pull request and say why.", execute: closePull }),
     defineStep({ name: "confirm_on_main", description: "Check whether the issue is fixed on main.", execute: confirmOnMain }),
     defineStep({ name: "record_outcome", description: "Record how the fix ended.", execute: recordOutcome }),
+    defineStep({ name: "check_main_gate", description: "Read the quality gate of main for the report.", execute: checkMainGate }),
   ];
 }
