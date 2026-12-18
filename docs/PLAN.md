@@ -257,7 +257,7 @@ Each step ends with passing tests. Tests use fake HTTP responses and a fake `tir
 | 1 | Should any Omega agent use a model itself? | No. Picking, gating and reporting must be exact, and it saves keys and cost. If judges expect model-driven agents, the best place is an Omega agent that writes Fixer's instructions |
 | 2 | Which model runs Tirion overnight? The README says Gemini, but on this machine Google is not configured and the Claude plan is | Whatever Tirion is configured to use on the machine that runs the night |
 | 3 | What is the target repo and its test command? The README still has `FORK_LINK` | Set by `TARGET_REPO` and a new `TARGET_TEST_COMMAND` in `.env` |
-| 4 | Do we need `omega-sdk` and `omega-memory` directly? | No. `omega-core` has every API used here and installs `omega-memory` itself |
+| 4 | Do we need `omega-sdk` and `omega-memory` directly? | Decided in the skeleton: yes, all three. `omega-sdk` supplies `createOmega` and `tool`, `omega-memory` supplies the runtime's in-memory store, and `omega-core` supplies the workflow APIs |
 
 The README says the crew leaves "reviewed pull requests". This plan merges passing PRs automatically, as the brief asks, so that line will need updating.
 

@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { loadConfig } from "../src/config.js";
+import { tempDir } from "./helpers.js";
+
+function load(t, text) {
+  const path = join(tempDir(t), ".env");
+  writeFileSync(path, text);
+  return loadConfig(path);
+}
+
+test("without a .env file, limits use the plan's defaults and every setting is missing", (t) => {
+  const config = loadConfig(join(tempDir(t), ".env"));
+  assert.deepEqual(config.limits, {
+    maxFixes: 5,
+    nightBudgetUsd: 10,
+    fixBudgetUsd: 2,
+    maxNightHours: 8,
+    tirionTimeoutSeconds: 900,
+    testTimeoutSeconds: 600,
+    gateTimeoutSeconds: 900,
+    maxChangedFiles: 5,
+    maxChangedLines: 200,
+  });
+  assert.equal(config.missing.length, 7);
+  assert.deepEqual(config.secrets, []);
+});
+
+test(".env.example holds placeholders only, and they count as not set", () => {
+  const config = loadConfig(join(import.meta.dirname, "..", ".env.example"));
+  assert.deepEqual(config.missing, [
+    "SONAR_TOKEN",
+    "SONAR_ORG",
+    "SONAR_PROJECT_KEY",
+    "GITHUB_TOKEN",
+    "TARGET_REPO",
+    "TARGET_TEST_COMMAND",
+  ]);
+});
+
+test("a filled in .env is read without changing process.env", (t) => {
+  const config = load(
+    t,
+    [
+      "SONAR_TOKEN=fake-sonar",
+      "SONAR_ORG=org",
+      "SONAR_PROJECT_KEY=key",
+      "SONAR_REGION=us",
+      "GITHUB_TOKEN=fake-github",
+      "TARGET_REPO=owner/repo",
+      "TARGET_TEST_COMMAND='npm test'",
+      "NIGHT_BUDGET_USD=2.5",
+    ].join("\n"),
+  );
+  assert.deepEqual(config.missing, []);
+  assert.deepEqual(config.sonar, { token: "fake-sonar", org: "org", projectKey: "key", region: "us" });
+  assert.equal(config.targetTestCommand, "npm test");
+  assert.equal(config.limits.nightBudgetUsd, 2.5);
+  assert.deepEqual(config.secrets, ["fake-sonar", "fake-github"]);
+  assert.notEqual(process.env.SONAR_TOKEN, "fake-sonar");
+});
+
+test("invalid settings are refused by name", (t) => {
+  for (const value of ["0", "-1", "lots", "1.5", "Infinity"]) {
+    assert.throws(() => load(t, `MAX_FIXES_PER_NIGHT=${value}`), /MAX_FIXES_PER_NIGHT must be a positive whole number/);
+  }
+  assert.throws(() => load(t, "NIGHT_BUDGET_USD=-2"), /NIGHT_BUDGET_USD must be a positive number/);
+  assert.throws(() => load(t, "SONAR_REGION=au"), /SONAR_REGION/);
+  assert.throws(() => load(t, "TARGET_REPO=https://github.com/owner/repo"), /TARGET_REPO/);
+});

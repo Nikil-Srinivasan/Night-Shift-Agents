@@ -1,0 +1,70 @@
+import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+
+const REQUIRED = [
+  "SONAR_TOKEN",
+  "SONAR_ORG",
+  "SONAR_PROJECT_KEY",
+  "SONAR_REGION",
+  "GITHUB_TOKEN",
+  "TARGET_REPO",
+  "TARGET_TEST_COMMAND",
+];
+
+// Setting name: [key in config.limits, default, must be a whole number]
+const LIMITS = {
+  MAX_FIXES_PER_NIGHT: ["maxFixes", 5, true],
+  NIGHT_BUDGET_USD: ["nightBudgetUsd", 10, false],
+  FIX_BUDGET_USD: ["fixBudgetUsd", 2, false],
+  MAX_NIGHT_HOURS: ["maxNightHours", 8, false],
+  TIRION_TIMEOUT_SECONDS: ["tirionTimeoutSeconds", 900, true],
+  TEST_TIMEOUT_SECONDS: ["testTimeoutSeconds", 600, true],
+  GATE_TIMEOUT_SECONDS: ["gateTimeoutSeconds", 900, true],
+  MAX_CHANGED_FILES: ["maxChangedFiles", 5, true],
+  MAX_CHANGED_LINES: ["maxChangedLines", 200, true],
+};
+
+function readLimit(values, name) {
+  const [, fallback, whole] = LIMITS[name];
+  const text = values[name]?.trim();
+  if (!text) return fallback;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value <= 0 || (whole && !Number.isInteger(value))) {
+    throw new Error(`${name} must be a positive ${whole ? "whole " : ""}number`);
+  }
+  return value;
+}
+
+/**
+ * Reads settings from the .env file only. They are not copied into process.env, so programs the
+ * crew starts do not inherit the tokens. `missing` lists required settings that are not filled in.
+ */
+export function loadConfig(envPath = ".env") {
+  const values = existsSync(envPath) ? parseEnv(readFileSync(envPath, "utf8")) : {};
+  const read = (name) => {
+    const value = values[name]?.trim();
+    return value && !value.startsWith("your-") ? value : undefined;
+  };
+
+  const region = read("SONAR_REGION");
+  if (region && region !== "us" && region !== "eu") throw new Error("SONAR_REGION must be us or eu");
+  const targetRepo = read("TARGET_REPO");
+  if (targetRepo && !/^[\w.-]+\/[\w.-]+$/.test(targetRepo)) {
+    throw new Error("TARGET_REPO must look like owner/name");
+  }
+
+  return {
+    sonar: {
+      token: read("SONAR_TOKEN"),
+      org: read("SONAR_ORG"),
+      projectKey: read("SONAR_PROJECT_KEY"),
+      region,
+    },
+    githubToken: read("GITHUB_TOKEN"),
+    targetRepo,
+    targetTestCommand: read("TARGET_TEST_COMMAND"),
+    limits: Object.fromEntries(Object.keys(LIMITS).map((name) => [LIMITS[name][0], readLimit(values, name)])),
+    secrets: [read("SONAR_TOKEN"), read("GITHUB_TOKEN")].filter(Boolean),
+    missing: REQUIRED.filter((name) => !read(name)),
+  };
+}

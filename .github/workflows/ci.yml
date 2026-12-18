@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # SonarQube needs full history to find new code
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run coverage
+      # Runs once the repository has the SONAR_TOKEN secret and these variables:
+      # SONAR_PROJECT_KEY, SONAR_ORG and, for the US region, SONAR_REGION=us.
+      - name: SonarQube Cloud scan
+        if: vars.SONAR_PROJECT_KEY != '' && github.event.pull_request.head.repo.fork != true
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORG }}
+            ${{ vars.SONAR_REGION == 'us' && '-Dsonar.region=us' || '' }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

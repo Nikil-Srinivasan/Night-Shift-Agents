@@ -1,0 +1,10 @@
+.env
+state/
+node_modules/
+coverage/
+workdir/
+
+# Dry runs and the stop switch are local only
+runs/dry-run-*
+reports/dry-run-*
+STOP
