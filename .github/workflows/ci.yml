@@ -23,8 +23,9 @@ jobs:
       - run: npm run lint
       - run: npm run coverage # Writes coverage/lcov.info
 
-      # The repository needs the secret SONAR_TOKEN. The variable SONAR_REGION (us or eu) is optional. The project
-      # is named in sonar-project.properties. Pull requests from forks get no secrets, so they are not analysed.
+      # The repository needs the secret SONAR_TOKEN. The variables SONAR_PROJECT_KEY, SONAR_ORG and SONAR_REGION
+      # (us or eu) are optional: without them, sonar-project.properties and the EU region apply. Pull requests
+      # from forks get no secrets, so they are not analysed.
       - name: Check SonarQube Cloud settings
         if: github.event.pull_request.head.repo.fork != true
         env:
@@ -46,6 +47,9 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           # The EU is the scanner's default region.
-          args: ${{ vars.SONAR_REGION == 'us' && '-Dsonar.region=us' || '' }}
+          args: >
+            ${{ vars.SONAR_PROJECT_KEY && format('-Dsonar.projectKey={0}', vars.SONAR_PROJECT_KEY) || '' }}
+            ${{ vars.SONAR_ORG && format('-Dsonar.organization={0}', vars.SONAR_ORG) || '' }}
+            ${{ vars.SONAR_REGION == 'us' && '-Dsonar.region=us' || '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

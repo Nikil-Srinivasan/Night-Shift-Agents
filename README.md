@@ -178,7 +178,7 @@ npm test
 npm run coverage   # writes coverage/lcov.info and requires 80% of lines
 ```
 
-CI runs lint, tests with coverage, and a SonarQube Cloud scan on every pull request and on `main`. It needs the Actions secret `SONAR_TOKEN`. The project is named in `sonar-project.properties`, and the region is `eu` unless the Actions variable `SONAR_REGION` is `us`.
+CI runs lint, tests with coverage, and a SonarQube Cloud scan on every pull request and on `main`. It needs the Actions secret `SONAR_TOKEN`. The optional Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION` (`us` or `eu`) override the project in `sonar-project.properties` and the default region, `eu`.
 
 ## Results
 
