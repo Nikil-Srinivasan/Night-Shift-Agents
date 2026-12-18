@@ -231,7 +231,7 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 
 **Target setup, done by a person once:** import the target into SonarQube Cloud, turn on PR analysis, and assign a quality gate. The free plan analyses only PRs aimed at the main branch [checked], which ours are. If the target is a fork, PRs are opened inside the fork, never against the original repo.
 
-**Our own repo** needs coverage, which automatic analysis does not support [checked]. So `ci.yml` runs lint, tests with coverage, then the Sonar scan, and automatic analysis must be off for this project. The repository needs the Actions secret `SONAR_TOKEN` and the Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION`; without them CI fails, so a missing scan is never mistaken for a pass.
+**Our own repo** needs coverage, which automatic analysis does not support [checked]. So `ci.yml` runs lint, tests with coverage, then the Sonar scan, and automatic analysis must be off for this project. The repository needs the Actions secret `SONAR_TOKEN`; the project is named in `sonar-project.properties`, and the region is `eu` unless the Actions variable `SONAR_REGION` is `us`. Without the token CI fails, so a missing scan is never mistaken for a pass.
 
 ## 10. How Tirion connects
 
