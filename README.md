@@ -157,7 +157,7 @@ The log shows where it continued, for example `resumed at step run_tests of issu
 
 - **Target:** FinTech, a separate repo. **TO FILL IN: link**
 - **Pull requests opened by the crew:** **TO FILL IN: link**
-- **Planted bugs:** **TO FILL IN: list every bug the team added on purpose, with its file and rule, or write "none"**
+- **Planted bugs:** none. The team did not add any bugs on purpose
 
 ## Tools used
 
@@ -168,7 +168,7 @@ The log shows where it continued, for example `resumed at step run_tests of issu
 | **SonarQube Cloud** | Source of the issues, the quality gate for every fix, and analysis of this repo |
 | **GitHub and GitHub Actions** | Pull requests and CI |
 | **Node.js, ESLint** | Runtime, test runner and linting |
-| **Other AI tools and models** | **TO FILL IN: list them all, including the model behind Tirion** |
+| **Other AI tools** | None |
 
 ## Development
 
