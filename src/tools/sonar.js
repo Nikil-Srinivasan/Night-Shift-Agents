@@ -1,58 +1,30 @@
-import { setTimeout as delay } from "node:timers/promises";
+import { requestJson } from "./http.js";
 
 const BASE_URLS = { eu: "https://sonarcloud.io/api", us: "https://sonarqube.us/api" };
 
 // Everything the crew may call, always with GET. Nothing here can change an issue or a hotspot.
-const READ_PATHS = new Set(["issues/search", "components/show"]);
+const READ_PATHS = new Set([
+  "issues/search",
+  "components/show",
+  "project_pull_requests/list",
+  "project_branches/list",
+  "qualitygates/project_status",
+]);
 
 const PAGE_SIZE = 500;
 const MAX_RESULTS = 10_000; // SonarQube refuses to return results past this.
-const MAX_ATTEMPTS = 5;
-const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_WAIT_MS = 60_000;
-
-function errorText(body) {
-  try {
-    return JSON.parse(body).errors.map((error) => error.msg).join("; ");
-  } catch {
-    return "";
-  }
-}
-
-/** Returns `{ body }`, or `{ problem, retry, waitMs }` when the request failed. */
-async function tryGet(url, token) {
-  let response;
-  try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (response.ok) return { body: await response.json() };
-  } catch (error) {
-    return { problem: error.cause?.message || error.message, retry: true };
-  }
-  const { status } = response;
-  const detail = status === 401 ? "check SONAR_TOKEN and SONAR_REGION" : errorText(await response.text().catch(() => ""));
-  return {
-    problem: `HTTP ${status}${detail ? ` (${detail})` : ""}`,
-    retry: status === 429 || status >= 500,
-    waitMs: Number(response.headers.get("retry-after")) * 1000,
-  };
-}
 
 /** A read-only SonarQube Cloud client. `sleep` is replaced in tests. */
-export function createSonarClient({ token, org, projectKey, region }, { sleep = delay } = {}) {
-  /** Retries network errors, HTTP 429 and HTTP 5xx with a doubling wait; other errors fail at once. */
+export function createSonarClient({ token, org, projectKey, region }, { sleep } = {}) {
   async function get(path, params) {
     if (!READ_PATHS.has(path)) throw new Error(`SonarQube ${path} is not an allowed read-only endpoint`);
-    const url = `${BASE_URLS[region]}/${path}?${new URLSearchParams(params)}`;
-    for (let attempt = 1; ; attempt += 1) {
-      const { body, problem, retry, waitMs } = await tryGet(url, token);
-      if (!problem) return body;
-      if (!retry || attempt === MAX_ATTEMPTS) throw new Error(`SonarQube ${path} failed: ${problem}`);
-      await sleep(Math.min(waitMs || 1000 * 2 ** (attempt - 1), MAX_WAIT_MS));
-    }
+    return requestJson(`${BASE_URLS[region]}/${path}?${new URLSearchParams(params)}`, {
+      name: `SonarQube ${path}`,
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      hint401: "check SONAR_TOKEN and SONAR_REGION",
+      sleep,
+    });
   }
 
   /** All open issues on the main branch; past 10,000, only the most severe ones. */
@@ -79,5 +51,33 @@ export function createSonarClient({ token, org, projectKey, region }, { sleep = 
     return [...issues.values()];
   }
 
-  return { get, searchOpenIssues };
+  /** The gate result of a pull request, or null until SonarQube has analysed exactly this commit. */
+  async function pullRequestGate(prNumber, commitSha) {
+    const { pullRequests } = await get("project_pull_requests/list", { project: projectKey });
+    const analysed = pullRequests.find(({ key }) => key === String(prNumber));
+    if (analysed?.commit?.sha !== commitSha) return null;
+    const { projectStatus } = await get("qualitygates/project_status", { projectKey, pullRequest: prNumber });
+    const failedConditions = (projectStatus.conditions ?? [])
+      .filter(({ status }) => status !== "OK")
+      .map(({ metricKey, actualValue, comparator, errorThreshold }) => ({
+        metric: metricKey,
+        actual: actualValue ?? null,
+        fails: `${comparator === "LT" ? "<" : ">"} ${errorThreshold}`,
+      }));
+    return { gate: projectStatus.status, failedConditions };
+  }
+
+  /** The commit of the latest analysis of the main branch. */
+  async function mainCommit() {
+    const { branches } = await get("project_branches/list", { project: projectKey });
+    return branches.find(({ isMain }) => isMain)?.commit?.sha ?? null;
+  }
+
+  /** For example OPEN or FIXED; null when SonarQube no longer knows the issue. */
+  async function issueStatus(issueKey) {
+    const { issues } = await get("issues/search", { issues: issueKey });
+    return issues[0]?.issueStatus ?? null;
+  }
+
+  return { get, searchOpenIssues, pullRequestGate, mainCommit, issueStatus };
 }

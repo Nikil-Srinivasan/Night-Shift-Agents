@@ -2,7 +2,7 @@
 
 Overnight, four Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
 
-Scout, Fixer, state, log and resume are built; Gatekeeper and Reporter are not. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
+Scout, Fixer, Gatekeeper, state, log and resume are built; the Reporter is not. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
 
 ## 1. Words used here
 
@@ -54,17 +54,17 @@ Before every step, `src/core/safety.js` checks the STOP file, deadline and budge
 | 3 | `run_tirion` | Runs Tirion with a time limit, checks the diff (section 8), saves it as a patch in `state/` | An interrupted attempt is reset to base and started under a new session id |
 | 4 | `run_tests` | Runs `TARGET_TEST_COMMAND` with a time limit | It first restores the tree from base plus the saved patch |
 | 5 | `commit_fix` | Commits only the files in the patch, with the trailer `Night-Shift-Issue: <issueKey>` | If the branch head already has the trailer, it reuses that commit |
-| 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing |
-| 7 | `open_pr` | Opens a PR to `main` with the issue, rule, changed files and test result | It first looks for a PR with the same head branch and reuses it |
+| 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing. If it holds other commits, the fix fails; nothing is overwritten |
+| 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result | It first looks for an open PR with the same head branch and reuses it |
 | 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
-| 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha` | It first checks whether the PR is already merged |
+| 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha`, then deletes the fix branch. A refused merge is tried 3 times, then the PR is closed | It first checks whether the PR is already merged |
 | 9b | `close_pr` | Otherwise: comments with the reason, closes the PR, deletes the fix branch | It skips whatever is already done; the comment carries a hidden marker |
-| 10 | `confirm_on_main` | After a merge, waits a limited time for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
+| 10 | `confirm_on_main` | After a merge, waits up to 5 minutes for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
 | 11 | `record_outcome` | Adds the issue to `attempted`, updates totals, clears the current fix | It is keyed by issue, so a repeat overwrites the same entry |
 
-Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded.
+Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded. A push or PR that GitHub refuses for this fix also goes there, after removing any branch it pushed. Other errors, such as a token without permission, are faults: three in a row stop the night.
 
-**The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`. A failure in step 6 or 7 goes there after removing any branch it pushed.
+**The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`.
 
 **Why step 10 exists.** The PR gate judges only new code. A passing gate means the fix added no new problems, *not* that the original issue is gone. The report shows the two results separately.
 
@@ -99,10 +99,10 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
 | `commit_fix` | `commitSha` |
 | `push_branch` | `pushedSha` |
 | `open_pr` | `prNumber`, `prUrl`, gate deadline |
-| `wait_for_gate` | gate status, failed conditions, analysed commit |
-| `merge_pr` / `close_pr` | merge commit, or close reason |
+| `wait_for_gate` | gate status, failed conditions, and the reason if it did not pass |
+| `merge_pr` / `close_pr` | outcome; after a merge also the merge commit and the deadline for `confirm_on_main` |
 | `confirm_on_main` | `fixed`, `still open` or `not confirmed` |
-| `record_outcome` | nothing; `current` and `checkpoint` are cleared |
+| `record_outcome` | nothing; the outcome, reason, PR, gate and failed conditions go to `attempted`, and `current` and `checkpoint` are cleared |
 | `write_report` | top level: `reportDate`, report path, `status: "finished"` |
 
 `attempted` survives from night to night, so an issue that failed is not retried until someone removes its entry. Secrets are never put in step outputs, because Omega checkpoints store those as plain text [checked].
@@ -124,9 +124,9 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | `commit_fix`, `push_branch` | `sha` |
 | `open_pr` | `pr` `url` `reused` |
 | `wait_for_gate` | `pr` `gate` `failed_conditions` `polls` |
-| `merge_pr` / `close_pr` | `pr` `sha` / `pr` `reason` |
-| `confirm_on_main` | `issue_status` |
-| `record_outcome` | `outcome` `reason` `spent_usd` |
+| `merge_pr` / `close_pr` | `pr` `sha` / `pr` `outcome` `reason` |
+| `confirm_on_main` | `issue_status` `polls` |
+| `record_outcome` | `outcome` `reason` `pr` `spent_usd` |
 | `write_report` | `path` |
 
 The Fixer's lines also carry the handoff, such as `message="Fixer handed js:S1481 in src/cart.js to Tirion -> tests passed -> committed"`. Failures end in `-> tests failed (exit 1) -> discarded`.
@@ -210,12 +210,13 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 | List issues | `GET issues/search` with `componentKeys`, `organization`, `issueStatuses=OPEN`, `ps` (500 at most), `p` |
 | Tell a clean project from an unknown one, as both give an empty issue list [checked] | `GET components/show?component=…` |
 | Re-check one issue | `GET issues/search?issues=<key>` |
+| Which commit of a PR was analysed | `GET project_pull_requests/list?project=…` |
 | Gate result | `GET qualitygates/project_status?projectKey=…&pullRequest=…` |
-| Gate fallback | `GET measures/component?component=…&pullRequest=…&metricKeys=quality_gate_details` |
+| Which commit of `main` was analysed | `GET project_branches/list?project=…` |
 
 - **Gate rule:** only `OK` passes. `ERROR`, `WARN`, `NONE` and a timeout all close the PR.
-- **Right commit:** each fix branch is pushed once, so a PR has one analysis. We also require SonarQube's GitHub check on our commit to be complete before reading the gate. The check is documented as `SonarCloud Code Analysis`; the live name is **[to confirm]** in build step 5.
-- **Deprecation:** `project_status` is marked deprecated with no v2 replacement [checked], hence the fallback, which comes from a Sonar community post and is **[to confirm]** in build step 2.
+- **Right commit:** each fix branch is pushed once, so a PR has one analysis. The gate is read only once SonarQube's own PR list names our commit as the analysed one; that commit equals the PR head on GitHub [checked].
+- **Deprecation:** `project_status` is marked deprecated with no v2 replacement, but still works [checked]. If it is removed, every PR closes as `gate timeout`; nothing is merged unchecked. A possible fallback, from a Sonar community post and not built, is `measures/component` with `metricKeys=quality_gate_details`.
 - **Retries:** network errors, HTTP 429 and HTTP 5xx are tried 5 times in all, waiting 1, 2, 4 then 8 seconds, or as long as `Retry-After` asks, up to 60 seconds.
 - **Large projects:** SonarQube returns at most 10,000 issues per search [checked], so Scout asks for the most severe first.
 

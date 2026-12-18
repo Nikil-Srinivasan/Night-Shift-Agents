@@ -16,7 +16,7 @@ import { createSonarClient } from "./tools/sonar.js";
 export const createCrew = ({ config, state, save, root, dryRun }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
   fixer: createFixerSteps({ config, state, save, root }),
-  gatekeeper: createGatekeeperSteps({ state }),
+  gatekeeper: createGatekeeperSteps({ config, state, root }),
   reporter: reporterSteps,
 });
 
@@ -179,7 +179,7 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
     const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean", default: false } } });
     const config = loadConfig(join(root, ".env"));
     if (!values["dry-run"]) {
-      printError("Only --dry-run works so far: Gatekeeper and Reporter are placeholders (docs/PLAN.md, section 11).");
+      printError("Only --dry-run works so far: the Reporter is a placeholder (docs/PLAN.md, section 11).");
       return 1;
     }
     if (config.missing.length > 0) printError(`Not set in .env: ${config.missing.join(", ")}`);

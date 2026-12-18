@@ -1,21 +1,202 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { defineStep } from "../core/step.js";
+import { clonePath } from "../tools/git.js";
+import { createGithubClient } from "../tools/github.js";
+import { createSonarClient } from "../tools/sonar.js";
+import { oneLine } from "./fixer.js";
 
-/** Records a fix that failed before its pull request, so Scout does not pick the issue again. */
-function recordOutcome(state) {
-  const { issueKey, reason } = state.current ?? {};
-  if (!issueKey || !reason) return { status: "not_implemented" };
-  state.attempted[issueKey] = { nightId: state.nightId, outcome: "failed", reason, prNumber: null };
-  state.totals.failed += 1;
-  return { status: "ok", log: { outcome: "failed", reason, spent_usd: state.totals.spentUsd } };
+const POLL_MS = 15_000;
+const CONFIRM_SECONDS = 300;
+const MERGE_ATTEMPTS = 3;
+const MERGE_REFUSED = new Set([405, 409, 422]); // Not mergeable, or not at our commit.
+
+const describeConditions = (conditions) =>
+  conditions.map(({ metric, actual, fails }) => `${metric}=${actual ?? "unknown"} (fails if ${fails})`).join(", ");
+
+/** The issue's text can contain anything, so it goes in an indented block, where Markdown has no effect. */
+function pullText({ issueKey, rule, severity, file, startLine, message, files = [] }) {
+  const place = startLine ? `${file}:${startLine}` : file;
+  const details = [
+    `Issue:    ${issueKey}`,
+    `Rule:     ${rule}`,
+    `Severity: ${severity}`,
+    `Place:    ${place}`,
+    `Message:  ${message}`,
+    `Changed:  ${files.join(", ")}`,
+  ];
+  return {
+    title: `Fix ${rule} in ${oneLine(file)}`,
+    body: [
+      "Tech Debt Night Crew fixed one SonarQube issue with Tirion. The project's tests passed.",
+      "",
+      ...details.map((line) => `    ${oneLine(line)}`),
+      "",
+      "This is merged automatically if the SonarQube quality gate passes, and closed if it does not.",
+    ].join("\n"),
+  };
 }
 
-// Steps without `execute`, and the other outcomes, are placeholders: built in step 5 of docs/PLAN.md.
-export const createGatekeeperSteps = ({ state }) => [
-  defineStep({ name: "push_branch", description: "Push the fix branch." }),
-  defineStep({ name: "open_pr", description: "Open a pull request, or reuse the existing one." }),
-  defineStep({ name: "wait_for_gate", description: "Wait for the SonarQube quality gate." }),
-  defineStep({ name: "merge_pr", description: "Merge the pull request after the gate passes." }),
-  defineStep({ name: "close_pr", description: "Close the pull request and say why." }),
-  defineStep({ name: "confirm_on_main", description: "Check whether the issue is fixed on main." }),
-  defineStep({ name: "record_outcome", description: "Record how the fix ended.", execute: () => recordOutcome(state) }),
-];
+/** `state.current` is the fix in progress. `sleep` and `now` are replaced in tests. */
+export function createGatekeeperSteps({
+  config,
+  state,
+  root,
+  sonar = createSonarClient(config.sonar),
+  github = createGithubClient({
+    token: config.githubToken,
+    repo: config.targetRepo,
+    clone: clonePath(root, config.targetRepo),
+  }),
+  sleep = delay,
+  now = () => new Date(),
+}) {
+  const deadlineIn = (seconds) => new Date(now().getTime() + seconds * 1000).toISOString();
+
+  /**
+   * Calls `check` until it returns a result or the deadline passes. The deadline is in the state, so a
+   * restart does not extend it. An error only counts if it lasts until the deadline.
+   */
+  async function poll(deadlineAt, check) {
+    for (let polls = 1; ; polls += 1) {
+      let problem = null;
+      try {
+        const result = await check();
+        if (result) return { ...result, polls };
+      } catch (error) {
+        problem = error.message;
+      }
+      const left = Date.parse(deadlineAt) - now().getTime();
+      if (left <= 0) return { timedOut: true, problem, polls };
+      await sleep(Math.min(POLL_MS, left));
+    }
+  }
+
+  async function pushBranch() {
+    const { branch, commitSha } = state.current;
+    const log = { branch, sha: commitSha.slice(0, 12) };
+    if (await github.pushBranch(branch, commitSha)) return { status: "ok", pushedSha: commitSha, log };
+    const reason = "the branch on GitHub holds other commits";
+    return { status: "failed", reason, log: { ...log, reason } };
+  }
+
+  async function openPull() {
+    const { branch, pushedSha } = state.current;
+    const existing = await github.findOpenPull(branch);
+    let pull = existing;
+    try {
+      pull ??= await github.createPull({ branch, ...pullText(state.current) });
+    } catch (error) {
+      if (error.status !== 422) throw error;
+      // Either an earlier try did open it and its answer was lost, or GitHub refuses this one.
+      pull = await github.findOpenPull(branch);
+      if (!pull) {
+        await github.deleteBranch(branch, pushedSha);
+        return { status: "failed", reason: error.message, log: { reason: error.message } };
+      }
+    }
+    return {
+      status: "ok",
+      prNumber: pull.number,
+      prUrl: pull.html_url,
+      gateDeadlineAt: deadlineIn(config.limits.gateTimeoutSeconds),
+      log: { pr: pull.number, url: pull.html_url, reused: Boolean(existing) },
+    };
+  }
+
+  async function waitForGate() {
+    const { prNumber, pushedSha, gateDeadlineAt } = state.current;
+    const { gate = "TIMEOUT", failedConditions = [], problem, polls } = await poll(gateDeadlineAt, () =>
+      sonar.pullRequestGate(prNumber, pushedSha),
+    );
+    const failed = describeConditions(failedConditions);
+    const log = { pr: prNumber, gate, failed_conditions: failed || null, polls };
+    if (gate === "OK") return { status: "ok", gate, failedConditions: [], log };
+    const reason =
+      gate === "TIMEOUT"
+        ? `gate timeout: ${problem ?? `SonarQube did not analyse commit ${pushedSha.slice(0, 12)}`}`
+        : `quality gate ${gate}${failed ? `: ${failed}` : ""}`;
+    return { status: "failed", gate, failedConditions, reason, log: { ...log, reason } };
+  }
+
+  /** Returns `{ mergeSha }` once merged, or `{ reason }` when GitHub will not merge it. */
+  async function merge({ prNumber, pushedSha }) {
+    let refusal;
+    for (let attempt = 1; ; attempt += 1) {
+      const pull = await github.getPull(prNumber);
+      if (pull.merged_at) return { mergeSha: pull.merge_commit_sha };
+      if (pull.state !== "open") return { reason: "someone closed the pull request" };
+      if (pull.head.sha !== pushedSha) return { reason: "the pull request changed after its analysis" };
+      if (attempt > MERGE_ATTEMPTS) return { reason: `merge refused: ${refusal}` };
+      try {
+        return { mergeSha: (await github.mergePull(prNumber, pushedSha)).sha };
+      } catch (error) {
+        if (!MERGE_REFUSED.has(error.status)) throw error;
+        refusal = error.message; // Can be temporary, while GitHub works out whether it can merge.
+      }
+      await sleep(POLL_MS);
+    }
+  }
+
+  async function mergePull() {
+    const { gate, prNumber, branch, pushedSha } = state.current;
+    if (gate !== "OK") throw new Error(`Refusing to merge #${prNumber}: its quality gate is ${gate}`);
+    const { mergeSha, reason } = await merge(state.current);
+    if (reason) return { status: "failed", reason, log: { pr: prNumber, reason } };
+    await github.deleteBranch(branch, pushedSha);
+    return {
+      status: "ok",
+      outcome: "merged",
+      mergeSha,
+      confirmDeadlineAt: deadlineIn(CONFIRM_SECONDS),
+      log: { pr: prNumber, sha: mergeSha.slice(0, 12) },
+    };
+  }
+
+  async function closePull() {
+    const { prNumber, branch, pushedSha, reason } = state.current;
+    const pull = await github.getPull(prNumber);
+    const outcome = pull.merged_at ? "merged" : "closed"; // A person may have merged it meanwhile.
+    if (outcome === "closed") {
+      await github.commentOnce(prNumber, `Tech Debt Night Crew closed this pull request:\n\n    ${oneLine(reason)}`);
+      if (pull.state === "open") await github.closePull(prNumber);
+    }
+    await github.deleteBranch(branch, pushedSha);
+    return { status: "ok", outcome, log: { pr: prNumber, outcome, reason } };
+  }
+
+  /** The gate judges only new code, so this checks whether the issue itself is gone. It never fails a merge. */
+  async function confirmOnMain() {
+    const { issueKey, mergeSha, confirmDeadlineAt } = state.current;
+    const { issueStatus = "not confirmed", polls } = await poll(confirmDeadlineAt, async () => {
+      const analysed = (await sonar.mainCommit()) === mergeSha; // Read first, so the issue's status is at least as new.
+      const status = await sonar.issueStatus(issueKey);
+      if (status === "FIXED") return { issueStatus: "fixed" };
+      return analysed && status ? { issueStatus: "still open" } : null;
+    });
+    return { status: "ok", issueStatus, log: { issue_status: issueStatus, polls } };
+  }
+
+  /** Records how the fix ended, so Scout does not pick the issue again and the Reporter can list it. */
+  function recordOutcome() {
+    const { issueKey, outcome = "failed", reason = null, prNumber = null, ...fix } = state.current ?? {};
+    if (!issueKey) return { status: "none" };
+    const entry = { nightId: state.nightId, outcome, reason, prNumber };
+    if (prNumber) {
+      const { prUrl, gate, failedConditions, mergeSha = null, issueStatus = null } = fix;
+      Object.assign(entry, { prUrl, gate, failedConditions, mergeSha, issueStatus });
+    }
+    state.attempted[issueKey] = entry;
+    state.totals[outcome] += 1;
+    return { status: "ok", log: { outcome, reason, pr: prNumber, spent_usd: state.totals.spentUsd } };
+  }
+
+  return [
+    defineStep({ name: "push_branch", description: "Push the fix branch.", execute: pushBranch }),
+    defineStep({ name: "open_pr", description: "Open a pull request, or reuse the existing one.", execute: openPull }),
+    defineStep({ name: "wait_for_gate", description: "Wait for the SonarQube quality gate.", execute: waitForGate }),
+    defineStep({ name: "merge_pr", description: "Merge the pull request after the gate passes.", execute: mergePull }),
+    defineStep({ name: "close_pr", description: "Close the pull request and say why.", execute: closePull }),
+    defineStep({ name: "confirm_on_main", description: "Check whether the issue is fixed on main.", execute: confirmOnMain }),
+    defineStep({ name: "record_outcome", description: "Record how the fix ended.", execute: recordOutcome }),
+  ];
+}

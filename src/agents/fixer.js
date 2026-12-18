@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { defineStep } from "../core/step.js";
 import { runSupervised } from "../tools/command.js";
-import { createGit, githubAuth } from "../tools/git.js";
+import { BRANCH_PREFIX, clonePath, createGit, githubAuth, githubUrl } from "../tools/git.js";
 import { createTirion } from "../tools/tirion.js";
 
-export const BRANCH_PREFIX = "nightcrew/";
 const TRAILER = "Night-Shift-Issue";
 const MAX_ATTEMPTS = 2;
 
@@ -24,7 +23,7 @@ const TEST_FILE = /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[^/]+$/i;
 const SUPPRESSION =
   /NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|@SuppressWarnings|#\s*noqa|pylint:\s*disable|#pragma warning disable|(istanbul|c8|v8) ignore/i;
 
-const oneLine = (text) => text.replaceAll(/\s+/g, " ").trim();
+export const oneLine = (text) => text.replaceAll(/\s+/g, " ").trim();
 
 /** The issue's text comes from SonarQube and the target's code, so it is quoted and marked as data. */
 export function fixPrompt({ issueKey, rule, file, startLine, endLine, message }) {
@@ -53,12 +52,12 @@ export function createFixerSteps({
   state,
   save,
   root,
-  remoteUrl = `https://github.com/${config.targetRepo}.git`,
+  remoteUrl = githubUrl(config.targetRepo),
   tirion = createTirion({ timeoutSeconds: config.limits?.tirionTimeoutSeconds }),
 }) {
   const { limits } = config;
-  const workdir = resolve(root, "workdir");
-  const clone = join(workdir, String(config.targetRepo).replace("/", "__"));
+  const clone = clonePath(root, config.targetRepo);
+  const workdir = dirname(clone);
   const git = createGit(clone);
   const fixFile = (suffix) => resolve(root, "state", "fixes", `${state.current.issueKey}${suffix}`);
   const patchPath = () => fixFile(".patch");

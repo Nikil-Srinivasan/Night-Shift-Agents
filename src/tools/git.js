@@ -1,12 +1,19 @@
 import { execFile } from "node:child_process";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const TIMEOUT_MS = 10 * 60_000;
 
 // The target repo and Tirion can write to the clone, so nothing configured there may run a program.
-const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper="];
+
+export const BRANCH_PREFIX = "nightcrew/";
+
+export const githubUrl = (repo) => `https://github.com/${repo}.git`;
+
+/** Where the target repo is cloned. */
+export const clonePath = (root, repo) => resolve(root, "workdir", String(repo).replace("/", "__"));
 
 /** Passes the token to git for github.com only, through the environment, so it is never stored or visible in `ps`. */
 export function githubAuth(token) {

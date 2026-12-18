@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,11 @@ export function tempDir(t) {
   return dir;
 }
 
+export function gitIn(cwd, ...args) {
+  const identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"];
+  return execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" }).trim();
+}
+
 /** An issue as api/issues/search returns it, without the fields the crew does not read. */
 export const sonarIssue = (key, fields = {}) => ({
   key,
@@ -32,12 +38,12 @@ export const sonarIssue = (key, fields = {}) => ({
 
 export const issuesPage = (issues, total = issues.length) => Response.json({ paging: { total }, issues });
 
-/** Replaces fetch. `answer(url, call number)` returns a Response or throws. Returns the requests made. */
+/** Replaces fetch. `answer(url, call number, request)` returns a Response or throws. Returns the requests made. */
 export function mockFetch(t, answer) {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push({ url: new URL(url), ...options });
-    return answer(requests.at(-1).url, requests.length);
+    return answer(requests.at(-1).url, requests.length, requests.at(-1));
   });
   return requests;
 }

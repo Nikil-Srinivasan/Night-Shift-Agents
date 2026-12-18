@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
+import { loadConfig } from "../src/config.js";
+import { createState } from "../src/core/state.js";
+import { runNight } from "../src/index.js";
+import { clonePath } from "../src/tools/git.js";
+import { createGithubClient } from "../src/tools/github.js";
+import { createSonarClient } from "../src/tools/sonar.js";
+import { fakeCrew, gitIn, mockFetch, tempDir } from "./helpers.js";
+
+const BRANCH = "nightcrew/KEY-1";
+const PR_URL = "https://github.com/owner/shop/pull/7";
+const OK_CONDITION = { status: "OK", metricKey: "new_coverage", comparator: "LT", errorThreshold: "80", actualValue: "91" };
+const BAD_CONDITION = { status: "ERROR", metricKey: "new_violations", comparator: "GT", errorThreshold: "0", actualValue: "1" };
+const BAD_TEXT = "new_violations=1 (fails if > 0)";
+const TO_GATE = ["push_branch", "open_pr", "wait_for_gate"];
+
+const refuse = (status, message) => Response.json({ message }, { status });
+
+/** GitHub and SonarQube in memory. `world` is what they hold, and tests change it. */
+function createWorld() {
+  const world = {
+    pulls: [],
+    comments: [],
+    gate: "OK",
+    conditions: [OK_CONDITION],
+    analysedAfter: 2, // How many times SonarQube is asked before the analysis is there.
+    issueStatus: "FIXED",
+    mainSha: "merge-sha-123456",
+    overrides: {}, // "METHOD /path": a function that answers instead.
+  };
+  const github = {
+    "GET ": () => Response.json({ default_branch: "trunk" }),
+    "GET /pulls": (url) =>
+      Response.json(world.pulls.filter((pull) => pull.state === "open" && url.searchParams.get("head") === `owner:${pull.head.ref}`)),
+    "POST /pulls": (url, { head, ...body }) => {
+      const sha = world.headSha;
+      world.pulls.push({ number: 7, html_url: PR_URL, state: "open", merged_at: null, head: { ref: head, sha }, ...body });
+      return Response.json(world.pulls.at(-1), { status: 201 });
+    },
+    "GET /pulls/7": () => Response.json(world.pulls[0]),
+    "PATCH /pulls/7": (url, body) => Response.json(Object.assign(world.pulls[0], body)),
+    "PUT /pulls/7/merge": (url, { sha }) => {
+      const [pull] = world.pulls;
+      if (pull.head.sha !== sha) return refuse(409, "Head branch was modified");
+      if (pull.state !== "open") return refuse(405, "Pull Request is not mergeable");
+      Object.assign(pull, { state: "closed", merged_at: "now", merge_commit_sha: "merge-sha-123456" });
+      return Response.json({ sha: pull.merge_commit_sha, merged: true });
+    },
+    "GET /issues/7/comments": () => Response.json(world.comments),
+    "POST /issues/7/comments": (url, body) => {
+      world.comments.push(body);
+      return Response.json(body, { status: 201 });
+    },
+  };
+  const sonar = {
+    "project_pull_requests/list": () => {
+      world.analysedAfter -= 1;
+      const sha = world.analysedAfter > 0 ? "older" : (world.analysedSha ?? world.headSha);
+      return Response.json({ pullRequests: [{ key: "6" }, { key: "7", commit: { sha } }] });
+    },
+    "qualitygates/project_status": () => Response.json({ projectStatus: { status: world.gate, conditions: world.conditions } }),
+    "project_branches/list": () => Response.json({ branches: [{ isMain: false }, { isMain: true, commit: { sha: world.mainSha } }] }),
+    "issues/search": () => Response.json({ issues: world.issueStatus ? [{ issueStatus: world.issueStatus }] : [] }),
+  };
+  world.answer = (url, call, { method, body }) => {
+    const isGithub = url.host === "api.github.com";
+    const route = isGithub ? `${method} ${url.pathname.replace("/repos/owner/shop", "")}` : url.pathname.replace("/api/", "");
+    const handler = world.overrides[route] ?? (isGithub ? github : sonar)[route];
+    assert.ok(handler, `unexpected request ${route}`);
+    return handler(url, body && JSON.parse(body));
+  };
+  return world;
+}
+
+/** A target repo with a committed fix in its clone, ready for the Gatekeeper. Time moves only by sleeping. */
+function setup(t) {
+  const root = realpathSync(tempDir(t));
+  const remote = join(root, "remote");
+  mkdirSync(remote);
+  gitIn(remote, "init", "-q", "-b", "trunk");
+  writeFileSync(join(remote, "cart.js"), "old\n");
+  gitIn(remote, "add", ".");
+  gitIn(remote, "commit", "-qm", "init");
+  const clone = clonePath(root, "owner/shop");
+  mkdirSync(dirname(clone));
+  gitIn(root, "clone", "-q", remote, clone);
+  gitIn(clone, "checkout", "-q", "-b", BRANCH);
+  writeFileSync(join(clone, "cart.js"), "new\n");
+  gitIn(clone, "commit", "-qam", "fix");
+  const commitSha = gitIn(clone, "rev-parse", "HEAD");
+
+  const world = createWorld();
+  world.headSha = commitSha;
+  const requests = mockFetch(t, world.answer);
+  const config = loadConfig(join(root, ".env"));
+  Object.assign(config, { targetRepo: "owner/shop", githubToken: "fake-github" });
+  Object.assign(config.sonar, { token: "fake-sonar", org: "org", projectKey: "proj", region: "eu" });
+
+  let time = Date.parse("2026-12-18T22:00:00Z");
+  const sleep = async (ms) => {
+    time += ms;
+  };
+  const github = createGithubClient({ token: "fake-github", repo: "owner/shop", clone, remoteUrl: remote }, { sleep });
+  const f = {
+    root,
+    remote,
+    clone,
+    world,
+    requests,
+    config,
+    commitSha,
+    github,
+    state: createState({ nightId: "2026-12-18", startedAt: "a", deadlineAt: "b" }),
+    stepsFor: ({ state }) =>
+      createGatekeeperSteps({
+        config,
+        state,
+        root,
+        github,
+        sonar: createSonarClient(config.sonar, { sleep }),
+        sleep,
+        now: () => new Date(time),
+      }),
+    async run(...names) {
+      let last;
+      for (const name of names) {
+        const { status, log, ...result } = await f.stepsFor(f).find((step) => step.name === name).execute({});
+        Object.assign(f.state.current, result);
+        last = { status, log, ...result };
+      }
+      return last;
+    },
+    remoteBranches: () => gitIn(remote, "branch", "--format=%(refname:short)").split("\n"),
+    sent: (method) => requests.filter((request) => request.method === method).map(({ url }) => url.pathname),
+  };
+  f.state.current = {
+    issueKey: "KEY-1",
+    rule: "js:S1481",
+    severity: "LOW",
+    message: "Remove\n@someone `x`.",
+    file: "cart.js",
+    startLine: 2,
+    files: ["cart.js"],
+    branch: BRANCH,
+    commitSha,
+  };
+  return f;
+}
+
+test("a passing gate merges through the pull request and confirms the issue is fixed", async (t) => {
+  const f = setup(t);
+  const trunk = gitIn(f.remote, "rev-parse", "trunk");
+  assert.equal((await f.run("push_branch")).pushedSha, f.commitSha);
+  assert.equal(gitIn(f.remote, "rev-parse", BRANCH), f.commitSha);
+
+  const opened = await f.run("open_pr");
+  assert.deepEqual(opened.log, { pr: 7, url: PR_URL, reused: false });
+  assert.equal(opened.gateDeadlineAt, "2026-12-18T22:15:00.000Z");
+  const [pull] = f.world.pulls;
+  assert.equal(pull.base, "trunk");
+  assert.equal(pull.title, "Fix js:S1481 in cart.js");
+  assert.match(pull.body, /^ {4}Message: Remove @someone `x`\.$/m);
+
+  const gate = await f.run("wait_for_gate");
+  assert.deepEqual(gate.log, { pr: 7, gate: "OK", failed_conditions: null, polls: 2 });
+  assert.equal((await f.run("merge_pr")).mergeSha, "merge-sha-123456");
+  assert.deepEqual(f.remoteBranches(), ["trunk"]);
+  assert.equal(gitIn(f.clone, "branch", "--list", BRANCH), "");
+  assert.equal((await f.run("confirm_on_main")).issueStatus, "fixed");
+  await f.run("record_outcome");
+  assert.deepEqual(f.state.attempted["KEY-1"], {
+    nightId: "2026-12-18",
+    outcome: "merged",
+    reason: null,
+    prNumber: 7,
+    prUrl: PR_URL,
+    gate: "OK",
+    failedConditions: [],
+    mergeSha: "merge-sha-123456",
+    issueStatus: "fixed",
+  });
+  assert.equal(f.state.totals.merged, 1);
+  assert.equal(gitIn(f.remote, "rev-parse", "trunk"), trunk, "git itself never moves the main branch");
+  assert.equal(f.requests.find(({ url }) => url.host === "api.github.com").headers.Authorization, "Bearer fake-github");
+});
+
+test("a failing gate closes the pull request and records the failing conditions", async (t) => {
+  const f = setup(t);
+  Object.assign(f.world, { gate: "ERROR", conditions: [OK_CONDITION, BAD_CONDITION] });
+  const gate = await f.run(...TO_GATE);
+  assert.equal(gate.status, "failed");
+  assert.equal(gate.log.failed_conditions, BAD_TEXT);
+  await f.run("close_pr", "record_outcome");
+  assert.equal(f.world.pulls[0].state, "closed");
+  assert.ok(f.world.comments[0].body.includes(BAD_TEXT));
+  assert.deepEqual(f.remoteBranches(), ["trunk"]);
+  assert.deepEqual(f.sent("PUT"), []);
+  const { outcome, reason, failedConditions } = f.state.attempted["KEY-1"];
+  assert.equal(outcome, "closed");
+  assert.equal(reason, `quality gate ERROR: ${BAD_TEXT}`);
+  assert.deepEqual(failedConditions, [{ metric: "new_violations", actual: "1", fails: "> 0" }]);
+  assert.equal(f.state.totals.closed, 1);
+});
+
+test("only OK passes: WARN and NONE fail, and nothing merges without a passing gate", async (t) => {
+  for (const gate of ["WARN", "NONE"]) {
+    const f = setup(t);
+    Object.assign(f.world, { gate, conditions: undefined });
+    assert.equal((await f.run(...TO_GATE)).reason, `quality gate ${gate}`);
+    await assert.rejects(f.run("merge_pr"), /Refusing to merge #7/);
+    assert.deepEqual(f.sent("PUT"), []);
+    t.mock.restoreAll();
+  }
+});
+
+test("waiting ends at the saved deadline, also after a restart", async (t) => {
+  const f = setup(t);
+  f.world.analysedSha = "another commit";
+  await f.run("push_branch", "open_pr");
+  const gate = await f.run("wait_for_gate");
+  assert.equal(gate.gate, "TIMEOUT");
+  assert.match(gate.reason, /^gate timeout: SonarQube did not analyse commit \w{12}$/);
+  assert.equal(gate.log.polls, 61);
+  assert.equal((await f.run("wait_for_gate")).log.polls, 1);
+});
+
+test("an outage during the wait is survived, and named if it lasts", async (t) => {
+  const f = setup(t);
+  const down = () => new Response("", { status: 503 });
+  let failures = 7;
+  const list = "project_pull_requests/list";
+  f.world.analysedAfter = 0;
+  f.world.overrides[list] = () => {
+    failures -= 1;
+    if (failures === 0) delete f.world.overrides[list];
+    return down();
+  };
+  assert.equal((await f.run(...TO_GATE)).status, "ok");
+  f.world.overrides[list] = down;
+  assert.match((await f.run("wait_for_gate")).reason, /^gate timeout: SonarQube project_pull_requests\/list failed: HTTP 503/);
+});
+
+test("every step can be repeated after a crash without doing its work twice", async (t) => {
+  for (const [gate, ending] of [
+    ["OK", ["merge_pr", "confirm_on_main", "record_outcome"]],
+    ["ERROR", ["close_pr", "record_outcome"]],
+  ]) {
+    const f = setup(t);
+    f.world.gate = gate;
+    for (const step of [...TO_GATE, ...ending]) {
+      // The crash: the step's work is done, but its result was never saved.
+      const before = structuredClone(f.state);
+      const first = await f.run(step);
+      f.state = before;
+      const again = await f.run(step);
+      assert.equal(again.status, first.status, step);
+      assert.equal(again.mergeSha, first.mergeSha, step);
+    }
+    assert.equal(f.sent("POST").filter((path) => path.endsWith("/pulls")).length, 1);
+    assert.equal(f.sent("PUT").length, gate === "OK" ? 1 : 0);
+    assert.equal(f.world.comments.length, gate === "OK" ? 0 : 1);
+    assert.equal(f.state.totals.merged + f.state.totals.closed, 1);
+    t.mock.restoreAll();
+  }
+});
+
+test("a branch that holds someone else's commits is neither overwritten nor deleted", async (t) => {
+  const f = setup(t);
+  gitIn(f.remote, "branch", BRANCH, "trunk");
+  const result = await f.run("push_branch");
+  assert.equal(result.status, "failed");
+  assert.match(result.reason, /other commits/);
+  await f.github.deleteBranch(BRANCH, f.commitSha);
+  assert.deepEqual(f.remoteBranches(), [BRANCH, "trunk"]);
+});
+
+test("pushing to anything but a fix branch is refused", async (t) => {
+  const f = setup(t);
+  for (const branch of ["trunk", "main", "refs/heads/main", "nightcrew/", "nightcrew/../main", "nightcrew/a:main", "nightcrew/a\nmain"]) {
+    await assert.rejects(f.github.pushBranch(branch, f.commitSha), /Refusing to push/);
+    await assert.rejects(f.github.deleteBranch(branch, f.commitSha), /Refusing to push/);
+  }
+  assert.deepEqual(f.remoteBranches(), ["trunk"]);
+});
+
+test("a pull request whose creation was lost is found; a refused one cleans up; other errors are faults", async (t) => {
+  const f = setup(t);
+  await f.run("push_branch");
+  const create = "POST /pulls";
+  f.world.overrides[create] = () => refuse(403, "Resource not accessible");
+  await assert.rejects(f.run("open_pr"), /HTTP 403 \(Resource not accessible\)/);
+  f.world.overrides[create] = () => {
+    f.world.pulls.push({ number: 7, html_url: PR_URL, state: "open", head: { ref: BRANCH, sha: f.commitSha } });
+    return refuse(422, "A pull request already exists");
+  };
+  assert.equal((await f.run("open_pr")).prNumber, 7);
+  f.world.pulls.length = 0;
+  f.world.overrides[create] = () => refuse(422, "No commits between");
+  const refused = await f.run("open_pr");
+  assert.equal(refused.status, "failed");
+  assert.match(refused.reason, /No commits between/);
+  assert.deepEqual(f.remoteBranches(), ["trunk"]);
+});
+
+test("a merge GitHub refuses is retried, then given up", async (t) => {
+  const f = setup(t);
+  await f.run(...TO_GATE);
+  const merge = "PUT /pulls/7/merge";
+  f.world.overrides[merge] = () => refuse(405, "Pull Request is not mergeable");
+  const refused = await f.run("merge_pr");
+  assert.equal(refused.status, "failed");
+  assert.match(refused.reason, /^merge refused: .*HTTP 405 \(Pull Request is not mergeable\)/);
+  assert.equal(f.sent("PUT").length, 3);
+
+  f.world.overrides[merge] = () => refuse(403, "Forbidden");
+  await assert.rejects(f.run("merge_pr"), /HTTP 403/);
+
+  f.world.overrides[merge] = () => {
+    delete f.world.overrides[merge];
+    return refuse(405, "Base branch was modified");
+  };
+  assert.equal((await f.run("merge_pr")).status, "ok");
+});
+
+test("a pull request that a person closed, changed or merged is respected", async (t) => {
+  const f = setup(t);
+  await f.run(...TO_GATE);
+  const [pull] = f.world.pulls;
+  pull.state = "closed";
+  assert.match((await f.run("merge_pr")).reason, /someone closed/);
+  Object.assign(pull, { state: "open", head: { ref: BRANCH, sha: "newer" } });
+  assert.match((await f.run("merge_pr")).reason, /changed after its analysis/);
+  assert.deepEqual(f.sent("PUT"), []);
+  Object.assign(pull, { state: "closed", merged_at: "now" });
+  assert.equal((await f.run("close_pr")).outcome, "merged");
+  assert.equal(f.world.comments.length, 0);
+});
+
+test("after a merge, an issue can be still open or not confirmed", async (t) => {
+  const f = setup(t);
+  await f.run(...TO_GATE, "merge_pr");
+  f.world.issueStatus = "OPEN";
+  assert.equal((await f.run("confirm_on_main")).issueStatus, "still open");
+  f.world.mainSha = "older";
+  const result = await f.run("confirm_on_main");
+  assert.equal(result.status, "ok");
+  assert.equal(result.issueStatus, "not confirmed");
+});
+
+test("in a night, each Gatekeeper step is saved and logged", async (t) => {
+  const f = setup(t);
+  Object.assign(f.world, { gate: "ERROR", conditions: [BAD_CONDITION] });
+  const lines = [];
+  const { issueKey, rule, file, branch, message } = f.state.current;
+  const crew = (options) => ({
+    ...fakeCrew({
+      pick_issue: () => (options.state.attempted[issueKey] ? { status: "none" } : { status: "ok", issueKey, rule, file, message }),
+      prepare_branch: () => ({ status: "ok", branch }),
+      commit_fix: () => ({ status: "ok", commitSha: f.commitSha }),
+    }),
+    gatekeeper: f.stepsFor(options),
+  });
+  const state = await runNight({ config: f.config, dryRun: false, root: f.root, crew, print: (line) => lines.push(line) });
+  assert.equal(state.attempted[issueKey].outcome, "closed");
+  assert.equal(state.totals.closed, 1);
+  assert.equal(state.stopReason, "no issues left");
+  const log = lines.join("\n");
+  assert.match(log, /step=push_branch issue=KEY-1 status=ok branch=nightcrew\/KEY-1 sha=\w{12} /);
+  assert.match(log, /step=open_pr .*pr=7 url=https:\/\/github.com\/owner\/shop\/pull\/7 reused=false /);
+  assert.match(log, /step=wait_for_gate .*status=failed pr=7 gate=ERROR failed_conditions="new_violations=1 \(fails if > 0\)" polls=2 /);
+  assert.match(log, /step=close_pr .*status=ok pr=7 outcome=closed reason="quality gate ERROR/);
+  assert.match(log, /step=record_outcome .*outcome=closed /);
+  assert.equal(log.includes("step=merge_pr"), false);
+  assert.equal(/fake-(github|sonar)/.test(log), false);
+});

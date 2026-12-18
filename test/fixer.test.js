@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { createState, loadState, saveState } from "../src/core/state.js";
 import { runNight } from "../src/index.js";
 import { githubAuth } from "../src/tools/git.js";
 import { createTirion } from "../src/tools/tirion.js";
-import { fakeCrew, tempDir } from "./helpers.js";
+import { fakeCrew, gitIn, tempDir } from "./helpers.js";
 
 const FAKE = join(import.meta.dirname, "fake-tirion.js");
 const ISSUE = {
@@ -24,11 +24,6 @@ const ISSUE = {
 };
 const ORIGINAL = "export function total(items) {\n  const unused = 1;\n  return items.length;\n}\n";
 const TEST_COMMAND = "node check.js";
-
-function gitIn(cwd, ...args) {
-  const identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"];
-  return execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" }).trim();
-}
 
 /** A target repo, and the Fixer working on it with a fake Tirion. `restart` rebuilds it from the saved state. */
 function setup(t, scenario = "fixes", { testCommand = TEST_COMMAND, limits = {} } = {}) {
