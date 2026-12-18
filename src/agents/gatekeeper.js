@@ -13,6 +13,15 @@ const MERGE_REFUSED = new Set([405, 409, 422]); // Not mergeable, or not at our 
 const describeConditions = (conditions) =>
   conditions.map(({ metric, actual, fails }) => `${metric}=${actual ?? "unknown"} (fails if ${fails})`).join(", ");
 
+function gateFailure({ gate, failed, problem, pushedSha }) {
+  if (gate === "TIMEOUT") {
+    const cause = problem ?? `SonarQube did not analyse commit ${pushedSha.slice(0, 12)}`;
+    return `gate timeout: ${cause}`;
+  }
+  const conditions = failed ? `: ${failed}` : "";
+  return `quality gate ${gate}${conditions}`;
+}
+
 /** The issue's text can contain anything, so it goes in an indented block, where Markdown has no effect. */
 function pullText({ issueKey, rule, severity, file, startLine, message, files = [] }) {
   const place = startLine ? `${file}:${startLine}` : file;
@@ -113,10 +122,7 @@ export function createGatekeeperSteps({
     const failed = describeConditions(failedConditions);
     const log = { pr: prNumber, gate, failed_conditions: failed || null, polls };
     if (gate === "OK") return { status: "ok", gate, failedConditions: [], log };
-    const reason =
-      gate === "TIMEOUT"
-        ? `gate timeout: ${problem ?? `SonarQube did not analyse commit ${pushedSha.slice(0, 12)}`}`
-        : `quality gate ${gate}${failed ? `: ${failed}` : ""}`;
+    const reason = gateFailure({ gate, failed, problem, pushedSha });
     return { status: "failed", gate, failedConditions, reason, log: { ...log, reason } };
   }
 

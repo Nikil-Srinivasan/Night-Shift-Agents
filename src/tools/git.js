@@ -18,10 +18,11 @@ export const clonePath = (root, repo) => resolve(root, "workdir", String(repo).r
 /** Passes the token to git for github.com only, through the environment, so it is never stored or visible in `ps`. */
 export function githubAuth(token) {
   if (!token) return {};
+  const credentials = Buffer.from(`x-access-token:${token}`).toString("base64");
   return {
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${credentials}`,
   };
 }
 

@@ -146,6 +146,7 @@ const rejections = {
   "too-many": /too large \(6 files\)/,
   binary: /binary file/,
   fails: /^Tirion failed \(exit 1\): permission denied$/,
+  crashes: /^Tirion failed \(exit 9\)$/,
   "times-out": /ran out of time/,
   offline: /lost its connection/,
 };

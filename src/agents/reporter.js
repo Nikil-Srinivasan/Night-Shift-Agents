@@ -24,6 +24,24 @@ function refs(...entries) {
   return numbers.length > 0 ? ` [${numbers.join(", ")}]` : "";
 }
 
+function addEvent(night, entry, fix) {
+  if (entry.event === "resume") night.restarts.push(entry);
+  if (entry.event === "stop") {
+    night.stop = entry;
+    if (fix) fix.stopped = entry;
+  }
+  if (entry.event === "fault") {
+    night.faults.push(entry);
+    if (fix) fix.fault = entry;
+  }
+}
+
+function addStep(night, entry, fix) {
+  if (entry.step === "check_main_gate") night.main = entry;
+  else if (entry.step === "pick_issue" && entry.status === "ok") night.fixes.push({ pick: entry });
+  else if (fix) fix[entry.step] = entry;
+}
+
 /** Sorts the log into what the report needs. A fix holds its log entries by step name. */
 function readNight(text) {
   const night = { entries: [], unreadable: [], fixes: [], restarts: [], faults: [], stop: null, main: null };
@@ -36,16 +54,8 @@ function readNight(text) {
   const fixOf = (issue) => night.fixes.findLast(({ pick }) => pick.issue === issue);
   for (const entry of night.entries) {
     const fix = entry.issue && fixOf(entry.issue);
-    if (entry.event === "resume") night.restarts.push(entry);
-    else if (entry.event === "stop") {
-      night.stop = entry;
-      if (fix) fix.stopped = entry;
-    } else if (entry.event === "fault") {
-      night.faults.push(entry);
-      if (fix) fix.fault = entry;
-    } else if (entry.step === "check_main_gate") night.main = entry;
-    else if (entry.step === "pick_issue" && entry.status === "ok") night.fixes.push({ pick: entry });
-    else if (entry.step && fix) fix[entry.step] = entry;
+    if (entry.event) addEvent(night, entry, fix);
+    else if (entry.step) addStep(night, entry, fix);
   }
   return night;
 }
@@ -81,7 +91,10 @@ function spend(entries) {
 }
 
 function mainGate(main) {
-  if (!main?.main_gate) return `${MISSING}${main?.reason ? `, ${code(main.reason)}` : ""}${refs(main)}`;
+  if (!main?.main_gate) {
+    const reason = main?.reason ? `, ${code(main.reason)}` : "";
+    return `${MISSING}${reason}${refs(main)}`;
+  }
   const failing = main.failed_conditions ? `, failing ${code(main.failed_conditions)}` : "";
   return `${code(main.main_gate)} at commit ${code(main.main_sha)}${failing}${refs(main)}`;
 }
@@ -103,10 +116,14 @@ function mergedLine(fix) {
   return `${describeFix(fix)}: ${pullLink(fix)}, ${onMain}${note}${refs(pick, opened, confirmed, recorded)}`;
 }
 
+function gaveUpReason({ fault, record_outcome: recorded }) {
+  if (recorded) return code(recorded.reason);
+  return fault ? `error in ${code(fault.step)}: ${code(fault.error)}` : "no outcome recorded";
+}
+
 function gaveUpLine(fix) {
   const { pick, open_pr: opened, fault, record_outcome: recorded } = fix;
-  const reason = recorded ? code(recorded.reason) : fault ? `error in ${code(fault.step)}: ${code(fault.error)}` : "no outcome recorded";
-  return `${describeFix(fix)}: ${reason}, ${pullLink(fix)}${refs(pick, opened, fault, recorded)}`;
+  return `${describeFix(fix)}: ${gaveUpReason(fix)}, ${pullLink(fix)}${refs(pick, opened, fault, recorded)}`;
 }
 
 function pausedLine(fix) {

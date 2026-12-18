@@ -14,7 +14,7 @@ function severityOf({ impacts = [], severity }) {
 /** Minutes in an effort such as "1h30min". SonarQube's "0min" means no estimate, so it counts as unknown. */
 function effortMinutes(effort = "") {
   let minutes = 0;
-  for (const [, amount, unit] of effort.matchAll(/(\d+)(d|h|min)/g)) minutes += Number(amount) * MINUTES[unit];
+  for (const [, amount, unit] of effort.matchAll(/(\d{1,9})(d|h|min)/g)) minutes += Number(amount) * MINUTES[unit];
   return minutes || Infinity;
 }
 

@@ -24,10 +24,11 @@ async function tryRequest(url, { method, headers, body, hint401 }) {
     return { problem: error.cause?.message || error.message, retry: true };
   }
   const { status } = response;
-  const detail = status === 401 ? hint401 : errorText(await response.text().catch(() => ""));
+  const text = status === 401 ? hint401 : errorText(await response.text().catch(() => ""));
+  const detail = text ? ` (${text})` : "";
   const retryAfter = response.headers.get("retry-after");
   return {
-    problem: `HTTP ${status}${detail ? ` (${detail})` : ""}`,
+    problem: `HTTP ${status}${detail}`,
     status,
     // GitHub also answers 403 with Retry-After when requests come too fast.
     retry: status === 429 || status >= 500 || (status === 403 && retryAfter !== null),

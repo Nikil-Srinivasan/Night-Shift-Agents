@@ -37,6 +37,7 @@ const scenarios = {
     writeFileSync("cart.js", fixed);
     finish(1, "failure", "permission denied");
   },
+  crashes: () => process.exit(9),
   "times-out": () => finish(143, "terminated"),
   offline: () => finish(75, "connection_lost"),
   reconnects: () => {

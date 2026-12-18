@@ -20,9 +20,12 @@ const IDENTITY = {
 };
 
 const PROTECTED_FILE = /^\.github\/|(^|\/)(sonar-project\.properties|\.env[^/]*)$/;
-const TEST_FILE = /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[^/]+$/i;
+const TEST_FOLDER = /(^|\/)(tests?|__tests__|spec)\//i;
+const TEST_FILE = /[._-](test|spec)\.[^/]+$/i;
 const SUPPRESSION =
   /NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|@SuppressWarnings|#\s*noqa|pylint:\s*disable|#pragma warning disable|(istanbul|c8|v8) ignore/i;
+
+const isTest = (file) => TEST_FOLDER.test(file) || TEST_FILE.test(file);
 
 export const oneLine = (text) => text.replaceAll(/\s+/g, " ").trim();
 
@@ -132,7 +135,7 @@ export function createFixerSteps({
     else if (Number.isNaN(lines)) problem = "change touches a binary file";
     else if (lines > limits.maxChangedLines) problem = `change too large (${lines} lines)`;
     else if (files.some((file) => PROTECTED_FILE.test(file))) problem = "change touches a protected file";
-    else if (deleted.some((file) => TEST_FILE.test(file))) problem = "change deletes tests";
+    else if (deleted.some(isTest)) problem = "change deletes tests";
     else if (addedLines.some((line) => SUPPRESSION.test(line))) problem = "change suppresses a rule";
     return { files, problem };
   }

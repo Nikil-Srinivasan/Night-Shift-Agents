@@ -59,7 +59,8 @@ export function createGithubClient({ token, repo, clone, remoteUrl = githubUrl(r
 
     /** Returns the open pull request of a fix branch, or null. */
     async findOpenPull(branch) {
-      const pulls = await api("GET", `/pulls?${new URLSearchParams({ state: "open", head: `${owner}:${branch}` })}`);
+      const query = new URLSearchParams({ state: "open", head: `${owner}:${branch}` });
+      const pulls = await api("GET", `/pulls?${query}`);
       return pulls[0] ?? null;
     },
 

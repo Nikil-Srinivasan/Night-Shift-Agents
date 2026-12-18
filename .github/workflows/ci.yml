@@ -21,13 +21,35 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm run coverage
-      # Runs once the repository has the SONAR_TOKEN secret and these variables:
-      # SONAR_PROJECT_KEY, SONAR_ORG and, for the US region, SONAR_REGION=us.
+      - run: npm run coverage # Writes coverage/lcov.info
+
+      # The repository needs the secret SONAR_TOKEN and the variables SONAR_PROJECT_KEY, SONAR_ORG and
+      # SONAR_REGION (us or eu). GitHub gives pull requests from forks no secrets, so those are not analysed.
+      - name: Check SonarQube Cloud settings
+        if: github.event.pull_request.head.repo.fork != true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORG: ${{ vars.SONAR_ORG }}
+          SONAR_REGION: ${{ vars.SONAR_REGION }}
+        run: |
+          failed=0
+          for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_ORG; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set in the repository's Actions secrets and variables"
+              failed=1
+            fi
+          done
+          if [ "$SONAR_REGION" != us ] && [ "$SONAR_REGION" != eu ]; then
+            echo "::error::The Actions variable SONAR_REGION must be us or eu"
+            failed=1
+          fi
+          exit "$failed"
       - name: SonarQube Cloud scan
-        if: vars.SONAR_PROJECT_KEY != '' && github.event.pull_request.head.repo.fork != true
+        if: github.event.pull_request.head.repo.fork != true
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
+          # The EU is the scanner's default region.
           args: >
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.organization=${{ vars.SONAR_ORG }}

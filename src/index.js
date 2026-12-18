@@ -51,6 +51,20 @@ function openState({ nightPath, stopPath, logPathOf, dryRun, limits, startedAt }
   });
 }
 
+/** Why the night ends after this run of the fix workflow, or null when it goes on. */
+function stopReasonAfter(run, state) {
+  if (state.paused) return "STOP file";
+  const picked = run.steps.find((step) => step.nodeId === "pick_issue")?.output?.content?.status;
+  if (run.status !== "succeeded" || picked === "ok") return null;
+  return { none: "no issues left", listed: "dry run" }[picked] ?? `pick_issue ${picked}`;
+}
+
+/** A paused fix must be found again by the next run, even if the report failed. */
+function finalStatus(report, state) {
+  if (state.paused) return "paused";
+  return report.status === "succeeded" ? "finished" : "failed";
+}
+
 /**
  * Runs one night: one workflow run per fix until a limit is reached, then the report. If the last
  * night was cut off, continues it from its last saved step instead.
@@ -163,15 +177,7 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
     let reason = state.checkpoint
       ? null
       : stopReason({ state, limits: config.limits, stopPath, faultsInARow: state.faultsInARow, now: now() });
-    if (!reason) {
-      const run = await runWorkflow(workflow);
-      const picked = run.steps.find((step) => step.nodeId === "pick_issue")?.output?.content?.status;
-      if (state.paused) {
-        reason = "STOP file";
-      } else if (run.status === "succeeded" && picked !== "ok") {
-        reason = { none: "no issues left", listed: "dry run" }[picked] ?? `pick_issue ${picked}`;
-      }
-    }
+    reason ??= stopReasonAfter(await runWorkflow(workflow), state);
     if (reason) {
       state.stopReason = reason;
       const { current, checkpoint } = state.paused ?? {};
@@ -182,9 +188,7 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
   }
 
   const report = await runWorkflow(reportWorkflow(steps, { dryRun }));
-  // A paused fix must be found again by the next run, even if the report failed.
-  if (state.paused) state.status = "paused";
-  else state.status = report.status === "succeeded" ? "finished" : "failed";
+  state.status = finalStatus(report, state);
   log({ event: "finish", status: state.status, fixes: state.totals.fixesStarted, spent_usd: state.totals.spentUsd });
   return state;
 }

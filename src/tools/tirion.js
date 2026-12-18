@@ -17,8 +17,31 @@ function readResult(path) {
 function failureReason({ status, exitCode, stderr }, result) {
   if (status === "timed_out" || exitCode === 143) return "Tirion ran out of time";
   if (exitCode === CONNECTION_LOST) return "Tirion lost its connection";
-  const detail = (result.error ?? stderr).trim().slice(0, 300);
-  return `Tirion failed (exit ${exitCode})${detail ? `: ${detail}` : ""}`;
+  const text = (result.error ?? stderr).trim().slice(0, 300);
+  const detail = text ? `: ${text}` : "";
+  return `Tirion failed (exit ${exitCode})${detail}`;
+}
+
+/** The ids of the processes running this session. */
+async function findProcesses(sessionId) {
+  try {
+    const { stdout } = await runCommand("pgrep", ["-f", "--", `--session-id ${sessionId}`]);
+    return stdout.trim().split("\n").map(Number);
+  } catch (error) {
+    if (error.code === 1) return []; // No match.
+    throw new Error("Cannot check for a leftover Tirion process", { cause: error });
+  }
+}
+
+/** Kills first the whole process group, then the process. */
+function killProcess(pid) {
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
 }
 
 /** The headless Tirion CLI. `command` is replaced in tests. */
@@ -73,26 +96,10 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
 
     /** Kills a Tirion that outlived a crashed night. Its unique session id proves the process is ours. */
     async stopLeftover(sessionId) {
-      const find = () =>
-        runCommand("pgrep", ["-f", "--", `--session-id ${sessionId}`]).then(
-          ({ stdout }) => stdout.trim().split("\n").map(Number),
-          (error) => {
-            if (error.code === 1) return []; // No match.
-            throw new Error("Cannot check for a leftover Tirion process", { cause: error });
-          },
-        );
       for (let tries = 0; tries < 50; tries += 1) {
-        const pids = await find();
+        const pids = await findProcesses(sessionId);
         if (pids.length === 0) return;
-        for (const pid of pids) {
-          for (const target of [-pid, pid]) {
-            try {
-              process.kill(target, "SIGKILL"); // First its whole process group, then the process.
-            } catch (error) {
-              if (error.code !== "ESRCH") throw error;
-            }
-          }
-        }
+        pids.forEach(killProcess);
         await delay(100);
       }
       throw new Error(`A leftover Tirion process did not stop (session ${sessionId})`);

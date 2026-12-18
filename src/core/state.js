@@ -47,7 +47,8 @@ export function loadState(path) {
 export function describeResume({ checkpoint, current, stopReason }) {
   if (!checkpoint) return stopReason ? "resumed at step check_main_gate" : "resumed between fixes";
   const step = checkpoint.nextNodeIds[0] ?? "final";
-  return `resumed at step ${step}${current?.issueKey ? ` of issue ${current.issueKey}` : ""}`;
+  const issue = current?.issueKey ? ` of issue ${current.issueKey}` : "";
+  return `resumed at step ${step}${issue}`;
 }
 
 function isRunning(pid) {
