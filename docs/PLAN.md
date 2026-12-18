@@ -39,7 +39,7 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 | **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
 | **Reporter** | Writes `reports/morning-YYYY-MM-DD.md` from `runs/` and `state/` | Calls the network or a model, or fills in missing facts |
 
-**Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. The field names `impacts`, `effort` and `textRange` are **[to confirm]** against a real response in build step 2.
+**Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. An effort of `0min` means SonarQube has no estimate, so it sorts last within its severity. The field names `impacts`, `effort` and `textRange` match a real response [checked].
 
 **Reporter's rule.** Every number comes from a state field or log line. A missing value prints as `not recorded`. The report lists merged, closed, failed and skipped issues with PR links and reasons, spend, stop reason, and any restarts.
 
@@ -181,7 +181,7 @@ The defaults are proposals and can be changed in `.env`.
 
 **STOP file.** Create `STOP` in the repo root. The crew starts no further step, and interrupts the two long ones (`run_tirion`, `wait_for_gate`) within seconds. State is kept, any open PR stays open, and the report is written. Delete the file and run again to continue. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
 
-**`--dry-run`.** Reads SonarQube, picks issues up to the limit, and prints what it would do. It does not clone, call Tirion, push, open PRs or merge. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
+**`--dry-run`.** Reads SonarQube and prints the next 5 issues it would pick, skipping those real nights have tried. It does not clone, call Tirion, push, open PRs or merge. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
 
 **No questions to humans.**
 
@@ -205,6 +205,7 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 | Purpose | Request |
 |---|---|
 | List issues | `GET issues/search` with `componentKeys`, `organization`, `issueStatuses=OPEN`, `ps` (500 at most), `p` |
+| Tell a clean project from an unknown one, as both give an empty issue list [checked] | `GET components/show?component=…` |
 | Re-check one issue | `GET issues/search?issues=<key>` |
 | Gate result | `GET qualitygates/project_status?projectKey=…&pullRequest=…` |
 | Gate fallback | `GET measures/component?component=…&pullRequest=…&metricKeys=quality_gate_details` |
@@ -212,7 +213,8 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 - **Gate rule:** only `OK` passes. `ERROR`, `WARN`, `NONE` and a timeout all close the PR.
 - **Right commit:** each fix branch is pushed once, so a PR has one analysis. We also require SonarQube's GitHub check on our commit to be complete before reading the gate. The check is documented as `SonarCloud Code Analysis`; the live name is **[to confirm]** in build step 5.
 - **Deprecation:** `project_status` is marked deprecated with no v2 replacement [checked], hence the fallback, which comes from a Sonar community post and is **[to confirm]** in build step 2.
-- **Rate limits:** on HTTP 429, wait and retry, within the step's deadline.
+- **Retries:** network errors, HTTP 429 and HTTP 5xx are tried 5 times in all, waiting 1, 2, 4 then 8 seconds, or as long as `Retry-After` asks, up to 60 seconds.
+- **Large projects:** SonarQube returns at most 10,000 issues per search [checked], so Scout asks for the most severe first.
 
 **Target setup, done by a person once:** import the target into SonarQube Cloud, turn on PR analysis, and assign a quality gate. The free plan analyses only PRs aimed at the main branch [checked], which ours are. If the target is a fork, PRs are opened inside the fork, never against the original repo.
 

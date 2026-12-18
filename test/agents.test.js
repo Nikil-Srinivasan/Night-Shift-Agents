@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CREW } from "../src/index.js";
+import { CREW } from "./helpers.js";
 
 test("each agent owns the steps the plan gives it", () => {
   const names = Object.fromEntries(Object.entries(CREW).map(([agent, steps]) => [agent, steps.map((step) => step.name)]));
@@ -12,9 +12,12 @@ test("each agent owns the steps the plan gives it", () => {
   });
 });
 
-test("placeholder steps never ask for approval and say they are not implemented", async () => {
-  for (const step of Object.values(CREW).flat()) {
-    assert.equal(step.annotations.approval.mode, "never", step.name);
+test("no step ever asks for approval", () => {
+  for (const step of Object.values(CREW).flat()) assert.equal(step.annotations.approval.mode, "never", step.name);
+});
+
+test("placeholder steps say they are not implemented", async () => {
+  for (const step of [...CREW.fixer, ...CREW.gatekeeper, ...CREW.reporter]) {
     assert.deepEqual(await step.execute({}), { status: "not_implemented" }, step.name);
   }
 });

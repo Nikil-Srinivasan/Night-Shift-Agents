@@ -4,27 +4,90 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { createState, loadState, saveState } from "../src/core/state.js";
-import { main, runNight } from "../src/index.js";
-import { fakeCrew, tempDir } from "./helpers.js";
+import { createCrew, main, runNight } from "../src/index.js";
+import { fakeCrew, issuesPage, mockFetch, sonarIssue, tempDir } from "./helpers.js";
 
 const print = () => {};
 const night = (root, options) => runNight({ config: loadConfig(join(root, ".env")), dryRun: false, root, print, ...options });
 
-test("--dry-run finishes, and writes only dry-run files", async (t) => {
+const SONAR_ENV = "SONAR_TOKEN=fake-token\nSONAR_ORG=org\nSONAR_PROJECT_KEY=proj\nSONAR_REGION=eu\n";
+
+function rootWithSonar(t) {
   const root = tempDir(t);
+  writeFileSync(join(root, ".env"), SONAR_ENV);
+  return root;
+}
+
+test("--dry-run lists the next 5 issues, and writes only dry-run files", async (t) => {
+  const root = rootWithSonar(t);
+  const requests = mockFetch(t, () => issuesPage(["G", "F", "E", "D", "C", "B", "A"].map((key) => sonarIssue(key))));
   const lines = [];
   const errors = [];
   const code = await main(["--dry-run"], { root, print: (line) => lines.push(line), printError: (line) => errors.push(line) });
   assert.equal(code, 0);
-  assert.match(errors.join(), /Not set in .env: SONAR_TOKEN/);
-  assert.deepEqual(readdirSync(root).sort(), ["runs", "state"]);
+  assert.match(errors.join(), /Not set in .env: GITHUB_TOKEN/);
+  assert.equal(requests.length, 1);
+  const [list] = lines.splice(2, 1);
+  assert.match(list, /^Next 5 to pick:\n/);
+  assert.deepEqual(list.split("\n").slice(1).map((line) => line.split(" ")[5]), ["A", "B", "C", "D", "E"]);
+  assert.deepEqual(readdirSync(root).sort(), [".env", "runs", "state"]);
   assert.deepEqual(readdirSync(join(root, "state")), ["dry-run-progress.json"]);
   const state = loadState(join(root, "state", "dry-run-progress.json"));
   assert.equal(state.status, "finished");
-  assert.equal(state.stopReason, "pick_issue not_implemented");
+  assert.equal(state.stopReason, "dry run");
+  assert.equal(state.totals.fixesStarted, 0);
   const log = readFileSync(join(root, "runs", `dry-run-${state.nightId}.log`), "utf8");
   assert.equal(log, `${lines.join("\n")}\n`);
-  assert.match(log, /seq=2 agent=scout step=pick_issue status=not_implemented/);
+  assert.match(log, /seq=2 agent=scout step=pick_issue status=listed candidates=7 skipped=0 ms=/);
+});
+
+test("--dry-run skips issues real nights tried or are fixing, and leaves their state alone", async (t) => {
+  const root = rootWithSonar(t);
+  mockFetch(t, () => issuesPage(["A", "B", "C"].map((key) => sonarIssue(key))));
+  const path = join(root, "state", "progress.json");
+  const real = createState({ nightId: "2026-12-17", startedAt: "a", deadlineAt: "b", attempted: { A: { outcome: "merged" } } });
+  real.current = { issueKey: "B" };
+  saveState(path, real);
+  const lines = [];
+  assert.equal(await main(["--dry-run"], { root, print: (line) => lines.push(line), printError: print }), 0);
+  assert.match(lines[2], /^Next 1 to pick:\n1\. .* C "Remove it."$/);
+  assert.deepEqual(loadState(path), real);
+});
+
+test("--dry-run fails without SonarQube settings, or when SonarQube refuses the token", async (t) => {
+  const requests = mockFetch(t, () => new Response("", { status: 401 }));
+  const empty = tempDir(t);
+  const errors = [];
+  assert.equal(await main(["--dry-run"], { root: empty, print, printError: (line) => errors.push(line) }), 1);
+  assert.match(errors.join(), /every SONAR_ setting/);
+  assert.deepEqual(readdirSync(empty), []);
+  assert.equal(requests.length, 0);
+
+  const lines = [];
+  const options = { root: rootWithSonar(t), print: (line) => lines.push(line), printError: print };
+  assert.equal(await main(["--dry-run"], options), 1);
+  assert.match(lines.join("\n"), /event=fault .*step=pick_issue error=.*HTTP 401/);
+});
+
+test("a night saves the picked issue and logs why it was picked", async (t) => {
+  const root = rootWithSonar(t);
+  mockFetch(t, () => issuesPage([sonarIssue("A")]));
+  const lines = [];
+  let saved;
+  const { scout } = createCrew({ config: loadConfig(join(root, ".env")), state: { attempted: {} }, dryRun: false });
+  const crew = {
+    ...fakeCrew({
+      prepare_branch: () => {
+        saved ??= loadState(join(root, "state", "progress.json"));
+        return { status: "failed" };
+      },
+    }),
+    scout,
+  };
+  await night(root, { crew, print: (line) => lines.push(line) });
+  assert.equal(saved.current.issueKey, "A");
+  assert.equal(saved.current.file, "src/a.js");
+  assert.match(lines[1], /issue=A status=ok rule=javascript:S1481 severity=MEDIUM effort=5min candidates=1 skipped=0 ms=/);
 });
 
 test("a real night is refused while the agents are placeholders", async (t) => {

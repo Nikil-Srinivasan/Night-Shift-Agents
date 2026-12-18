@@ -5,32 +5,47 @@ import { parseArgs } from "node:util";
 import { fixerSteps } from "./agents/fixer.js";
 import { gatekeeperSteps } from "./agents/gatekeeper.js";
 import { reporterSteps } from "./agents/reporter.js";
-import { scoutSteps } from "./agents/scout.js";
+import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
 import { createLogger, repairLog } from "./core/log.js";
 import { stopReason } from "./core/safety.js";
 import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
+import { createSonarClient } from "./tools/sonar.js";
 
-export const CREW = { scout: scoutSteps, fixer: fixerSteps, gatekeeper: gatekeeperSteps, reporter: reporterSteps };
+export const createCrew = ({ config, state, dryRun }) => ({
+  scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
+  fixer: fixerSteps,
+  gatekeeper: gatekeeperSteps,
+  reporter: reporterSteps,
+});
 
 const pad = (number) => String(number).padStart(2, "0");
 const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
-/** Returns the unfinished night if there is one, else a new night. A dry run always starts fresh. */
-function openState({ statePath, stopPath, logPathOf, dryRun, limits, startedAt }) {
-  const previous = dryRun ? null : loadState(statePath);
+/**
+ * Returns the unfinished night if there is one, else a new night. A dry run always starts fresh: it
+ * only reads which issues the real nights have tried, or are in the middle of.
+ */
+function openState({ nightPath, stopPath, logPathOf, dryRun, limits, startedAt }) {
+  const previous = loadState(nightPath);
   const unfinished = previous?.status === "running";
-  if (unfinished && previous.checkpoint && !previous.stopReason && existsSync(stopPath)) {
-    throw new Error("A fix is unfinished and the STOP file is present. Delete STOP to resume it");
+  const attempted = { ...previous?.attempted };
+  if (dryRun) {
+    const issueKey = unfinished && previous.current?.issueKey;
+    if (issueKey) attempted[issueKey] = { nightId: previous.nightId, outcome: "unfinished" };
+  } else {
+    if (unfinished && previous.checkpoint && !previous.stopReason && existsSync(stopPath)) {
+      throw new Error("A fix is unfinished and the STOP file is present. Delete STOP to resume it");
+    }
+    if (previous) repairLog(logPathOf(previous.nightId), previous.log);
+    if (unfinished) return previous;
   }
-  if (previous) repairLog(logPathOf(previous.nightId), previous.log);
-  if (unfinished) return previous;
   return createState({
     nightId: localDate(startedAt),
     startedAt: startedAt.toISOString(),
     deadlineAt: new Date(startedAt.getTime() + limits.maxNightHours * 3_600_000).toISOString(),
-    attempted: previous?.attempted,
+    attempted,
   });
 }
 
@@ -47,15 +62,17 @@ export async function runNight({ root = process.cwd(), ...options }) {
   }
 }
 
-async function runLockedNight({ config, dryRun, root, crew = CREW, print = console.log, now = () => new Date() }) {
-  const statePath = join(root, "state", dryRun ? "dry-run-progress.json" : "progress.json");
+async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = console.log, now = () => new Date() }) {
+  const nightPath = join(root, "state", "progress.json");
+  const statePath = dryRun ? join(root, "state", "dry-run-progress.json") : nightPath;
   const stopPath = join(root, "STOP");
   const logPathOf = (nightId) => join(root, "runs", `${dryRun ? "dry-run" : "night-shift"}-${nightId}.log`);
-  const state = openState({ statePath, stopPath, logPathOf, dryRun, limits: config.limits, startedAt: now() });
+  const state = openState({ nightPath, stopPath, logPathOf, dryRun, limits: config.limits, startedAt: now() });
   const logPath = logPathOf(state.nightId);
   const writeLine = createLogger({ logPath, statePath, state, secrets: config.secrets, now });
   const log = (fields) => print(writeLine(fields));
 
+  const crew = givenCrew ?? createCrew({ config, state, dryRun });
   const steps = Object.values(crew).flat();
   const agentOf = new Map(Object.entries(crew).flatMap(([agent, owned]) => owned.map((step) => [step.name, agent])));
 
@@ -70,7 +87,8 @@ async function runLockedNight({ config, dryRun, root, crew = CREW, print = conso
       state.checkpoint = event.checkpoint;
       if (!finishedStep) return saveState(statePath, state);
       const { nodeId, output, startedAt, endedAt } = finishedStep;
-      const { status, ...result } = output.content;
+      // `log` holds the step's extra log fields, and `picks` is what a dry run lists.
+      const { status, log: details, picks, ...result } = output.content;
       finishedStep = null;
       state.current = { ...state.current, ...result, lastStep: nodeId };
       if (nodeId === "pick_issue" && status === "ok") state.totals.fixesStarted += 1;
@@ -79,8 +97,10 @@ async function runLockedNight({ config, dryRun, root, crew = CREW, print = conso
         step: nodeId,
         issue: state.current.issueKey,
         status,
+        ...details,
         ms: Date.parse(endedAt) - Date.parse(startedAt),
       });
+      if (picks) print([`Next ${picks.length} to pick:`, ...formatPicks(picks)].join("\n"));
     }
   });
 
@@ -134,7 +154,7 @@ async function runLockedNight({ config, dryRun, root, crew = CREW, print = conso
       const run = await runWorkflow(workflow);
       const picked = run.steps.find((step) => step.nodeId === "pick_issue")?.output?.content?.status;
       if (run.status === "succeeded" && picked !== "ok") {
-        reason = picked === "none" ? "no issues left" : `pick_issue ${picked}`;
+        reason = { none: "no issues left", listed: "dry run" }[picked] ?? `pick_issue ${picked}`;
       }
     }
     if (reason) {
@@ -157,12 +177,16 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
     const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean", default: false } } });
     const config = loadConfig(join(root, ".env"));
     if (!values["dry-run"]) {
-      printError("Only --dry-run works so far: the agents are placeholders (docs/PLAN.md, section 11).");
+      printError("Only --dry-run works so far: Fixer, Gatekeeper and Reporter are placeholders (docs/PLAN.md, section 11).");
       return 1;
     }
     if (config.missing.length > 0) printError(`Not set in .env: ${config.missing.join(", ")}`);
+    if (config.missing.some((name) => name.startsWith("SONAR_"))) {
+      printError("Scout cannot read issues until every SONAR_ setting is filled in.");
+      return 1;
+    }
     const state = await runNight({ config, dryRun: true, root, print });
-    return state.status === "finished" ? 0 : 1;
+    return state.status === "finished" && state.stopReason !== "repeated faults" ? 0 : 1;
   } catch (error) {
     printError(error.message);
     return 1;
