@@ -70,6 +70,9 @@ export function createGithubClient({ token, repo, clone, remoteUrl = githubUrl(r
       return api("POST", "/pulls", { head: branch, base, title, body });
     },
 
+    /** The repo as GitHub describes it, with what the token's user may do there. */
+    getRepo: () => api("GET", ""),
+
     getPull: (number) => api("GET", `/pulls/${number}`),
 
     /** Squash-merges; GitHub refuses if the pull request is no longer at `commitSha`. */

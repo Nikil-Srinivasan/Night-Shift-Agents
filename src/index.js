@@ -8,6 +8,7 @@ import { createReporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
 import { createLogger, logFile, repairLog } from "./core/log.js";
+import { checkSetup } from "./core/preflight.js";
 import { stopReason, stopRequested } from "./core/safety.js";
 import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
@@ -226,12 +227,17 @@ async function runLockedNight({
   return state;
 }
 
-/** Returns the process exit code. */
-export async function main(args, { root = process.cwd(), print = console.log, printError = console.error } = {}) {
+const FLAGS = { "dry-run": { type: "boolean", default: false }, check: { type: "boolean", default: false } };
+
+/** Returns the process exit code. `preflight` is replaced in tests. */
+export async function main(
+  args,
+  { root = process.cwd(), print = console.log, printError = console.error, preflight = checkSetup } = {},
+) {
   try {
-    const { values } = parseArgs({ args, options: { "dry-run": { type: "boolean", default: false } } });
+    const { values } = parseArgs({ args, options: FLAGS });
     const config = loadConfig(join(root, ".env"));
-    const dryRun = values["dry-run"];
+    const dryRun = values["dry-run"] && !values.check;
     if (config.missing.length > 0) printError(`Not set in .env: ${config.missing.join(", ")}`);
     if (config.missing.some((name) => name.startsWith("SONAR_"))) {
       printError("Scout cannot read issues until every SONAR_ setting is filled in.");
@@ -240,6 +246,12 @@ export async function main(args, { root = process.cwd(), print = console.log, pr
     if (!dryRun && config.missing.length > 0) {
       printError("A real night needs every one of these settings. --dry-run needs only the SONAR_ ones.");
       return 1;
+    }
+    if (!dryRun) {
+      const results = await preflight({ config, root });
+      for (const { name, problem } of results) (problem ? printError : print)(`${name}: ${problem ?? "ok"}`);
+      const ready = results.every(({ problem }) => !problem);
+      if (values.check || !ready) return ready ? 0 : 1;
     }
     const state = await runNight({ config, dryRun, root, print });
     // A fault left over here is the report's: writing the report resets the count.

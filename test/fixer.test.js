@@ -115,6 +115,7 @@ test("Tirion runs headlessly in the clone, without the crew's tokens", async (t)
   assert.equal(cwd, f.clone);
   assert.equal(valueOf("--prompt"), fixPrompt(ISSUE));
   assert.equal(valueOf("--prompt-permission-mode"), "fail-on-ask");
+  assert.equal(valueOf("--deny-tool"), "shell");
   assert.equal(valueOf("--timeout"), "30");
   assert.equal(env.TIRION_SESSION_COST_CAP_USD, "1.5");
   assert.equal(stdin, "");

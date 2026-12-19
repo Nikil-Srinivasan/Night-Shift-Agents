@@ -119,7 +119,7 @@ test("a real night ends with a report, here stopped before any fix", async (t) =
       ? Response.json({ branches: [{ isMain: true, commit: { sha: "abc" } }] })
       : Response.json({ projectStatus: { status: "OK" } }),
   );
-  assert.equal(await main([], { root, print, printError: print }), 0);
+  assert.equal(await main([], { root, print, printError: print, preflight: async () => [] }), 0);
   const { nightId, reportDate, status } = loadState(join(root, "state", "progress.json"));
   assert.equal(status, "finished");
   assert.equal(reportDate, nightId);

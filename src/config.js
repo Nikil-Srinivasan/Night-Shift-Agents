@@ -30,8 +30,9 @@ function readLimit(values, name) {
   const text = values[name]?.trim();
   if (!text) return fallback;
   const value = Number(text);
-  if (!Number.isFinite(value) || value <= 0 || (whole && !Number.isInteger(value))) {
-    throw new Error(`${name} must be a positive ${whole ? "whole " : ""}number`);
+  const zeroAllowed = fallback === 0; // Where the default is "none", 0 says the same.
+  if (!Number.isFinite(value) || value < 0 || (value === 0 && !zeroAllowed) || (whole && !Number.isInteger(value))) {
+    throw new Error(`${name} must be ${zeroAllowed ? "0 or " : ""}a positive ${whole ? "whole " : ""}number`);
   }
   return value;
 }

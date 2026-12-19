@@ -75,6 +75,8 @@ test("invalid settings are refused by name", (t) => {
   for (const value of ["0", "-1", "lots", "1.5", "Infinity"]) {
     assert.throws(() => load(t, `MAX_FIXES_PER_NIGHT=${value}`), /MAX_FIXES_PER_NIGHT must be a positive whole number/);
   }
+  assert.equal(load(t, "MINUTES_BETWEEN_FIXES=0").limits.minutesBetweenFixes, 0);
+  assert.throws(() => load(t, "MINUTES_BETWEEN_FIXES=-1"), /MINUTES_BETWEEN_FIXES must be 0 or a positive number/);
   assert.throws(() => load(t, "NIGHT_BUDGET_USD=-2"), /NIGHT_BUDGET_USD must be a positive number/);
   assert.throws(() => load(t, "DISCORD_WEBHOOK_URL=https://evil.invalid/api/webhooks/1/x"), /^Error: DISCORD_WEBHOOK_URL must be a Discord webhook address$/);
   assert.throws(() => load(t, "SONAR_REGION=au"), /SONAR_REGION/);

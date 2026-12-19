@@ -83,7 +83,13 @@ Optional limits, with their defaults:
 
 ## Run it
 
-### 1. Dry run
+### 1. Check the setup, then do a dry run
+
+```bash
+npm run night -- --check
+```
+
+This checks that Tirion is installed, SonarQube has analysed the target, and the GitHub token can write to it. It changes nothing. A real night makes the same checks first and does not start if one fails.
 
 ```bash
 npm run night -- --dry-run
@@ -143,7 +149,11 @@ caffeinate -i npm run night
 node --test test/resume.test.js
 ```
 
-It uses the real Omega runner with stand-in agents.
+It uses the real Omega runner with stand-in agents. A second test runs all four real agents against a local stand-in for GitHub, SonarQube and Tirion, kills the night three times just after it changed something on GitHub, and checks that nothing is done or paid for twice:
+
+```bash
+node --test test/crew.test.js
+```
 
 **By hand, during a real night.** From a second terminal in this folder:
 
@@ -196,7 +206,7 @@ npm test
 npm run coverage   # writes coverage/lcov.info and requires 80% of lines
 ```
 
-CI runs lint, tests with coverage, and a SonarQube Cloud scan on every pull request and on `main`. It needs the Actions secret `SONAR_TOKEN`. The optional Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION` (`us` or `eu`) override the project in `sonar-project.properties` and the default region, `eu`.
+CI runs lint and tests with coverage on every pull request and on `main`. SonarQube Cloud analyses this repo through its own Automatic Analysis, set up in `.sonarcloud.properties`. The SonarQube scan in `ci.yml` is switched off, because the two cannot run together.
 
 ## Results
 

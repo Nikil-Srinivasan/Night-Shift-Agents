@@ -46,8 +46,8 @@ export function fixPrompt({ issueKey, rule, file, startLine, endLine, message })
     "Do not suppress the rule (for example with NOSONAR), and do not delete or weaken tests.",
     "Do not touch .github/, sonar-project.properties or .env files.",
     "Do not commit, push or switch branches. Nobody can answer questions.",
-    "Dependencies are not installed here. Do not install or download anything, in any folder: a command that needs",
-    "the network or a permission ends this run and discards your fix. The project's tests are run after you finish.",
+    "Only read and edit files. You cannot run commands here, also not as a check after an edit: trying to can end",
+    "this run and discard your fix. The project's tests are run after you finish.",
   ].join("\n");
 }
 
