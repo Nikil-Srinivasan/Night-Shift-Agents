@@ -167,7 +167,13 @@ The log shows where it continued, for example `resumed at step run_tests of issu
 
 ## Target repo and planted bugs
 
-- **Target:** FinTech, a separate repo. **TO FILL IN: link**
+- **Target:** [Nikil-Srinivasan/dayjs](https://github.com/Nikil-Srinivasan/dayjs), a fork of the Day.js date library. Its settings in `.env`, where the test command leaves out one test that already fails without any change:
+
+  ```bash
+  TARGET_REPO=Nikil-Srinivasan/dayjs
+  TARGET_TEST_COMMAND="npm ci && TZ=UTC npx jest --coverage=false -t '^(?!.*parses the fall-back overlap)'"
+  ```
+
 - **Pull requests opened by the crew:** **TO FILL IN: link**
 - **Planted bugs:** none. The team did not add any bugs on purpose
 

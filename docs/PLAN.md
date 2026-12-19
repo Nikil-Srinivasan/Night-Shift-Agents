@@ -276,7 +276,7 @@ Each step ends with passing tests. Tests use fake HTTP responses and a fake `tir
 |---|---|---|
 | 1 | Should any Omega agent use a model itself? | No. Picking, gating and reporting must be exact, and it saves keys and cost. If judges expect model-driven agents, the best place is an Omega agent that writes Fixer's instructions |
 | 2 | Which model runs Tirion overnight? On the machine where this was planned, Google is not configured and the Claude plan is | Whatever Tirion is configured to use on the machine that runs the night |
-| 3 | What is the target repo and its test command? The README marks it as still to be filled in | Set by `TARGET_REPO` and a new `TARGET_TEST_COMMAND` in `.env` |
+| 3 | What is the target repo and its test command? | Decided: `Nikil-Srinivasan/dayjs`. `TARGET_REPO` and `TARGET_TEST_COMMAND` in `.env` set them; the README has the values |
 | 4 | Do we need `omega-sdk` and `omega-memory` directly? | Decided in the skeleton: yes, all three. `omega-sdk` supplies `createOmega` and `tool`, `omega-memory` supplies the runtime's in-memory store, and `omega-core` supplies the workflow APIs |
 
 ## 12. Sources
