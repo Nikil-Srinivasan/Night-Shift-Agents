@@ -148,6 +148,8 @@ Night-level events (`start`, `resume`, `wait`, `stop`, `finish`) use the same fo
 
 This follows Omega cookbook recipe 39. The runner emits `workflow.checkpointed` after every step and waits for `onEvent`, so our saver finishes writing before the next step starts. `runner.resume(workflow, { input }, { checkpoint })` then continues from the checkpoint without re-running finished steps [checked].
 
+**Preflight.** Before a real night starts or resumes, `src/core/preflight.js` checks by reading only that Tirion is installed, SonarQube has analysed the target, and the GitHub token's user can write to it. If not, nothing starts. `--check` does only this.
+
 On start, `src/index.js`:
 
 1. Takes `state/night.lock`. If another live process holds it, exits. A lock left by a dead process is replaced.
@@ -233,7 +235,7 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 
 **Target setup, done by a person once:** import the target into SonarQube Cloud, turn on PR analysis, and assign a quality gate. The free plan analyses only PRs aimed at the main branch [checked], which ours are. If the target is a fork, PRs are opened inside the fork, never against the original repo.
 
-**Our own repo** needs coverage, which automatic analysis does not support [checked]. So `ci.yml` runs lint, tests with coverage, then the Sonar scan, and automatic analysis must be off for this project. The repository needs the Actions secret `SONAR_TOKEN`; the optional Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION` override the project in `sonar-project.properties` and the default region, `eu`. Without the token CI fails, so a missing scan is never mistaken for a pass.
+**Our own repo** is analysed by Automatic Analysis, which reads `.sonarcloud.properties`. It does not support coverage [checked], so CI measures coverage itself and requires 80% of lines. The Sonar scan in `ci.yml` is switched off, because SonarQube refuses it while Automatic Analysis is on [checked]. To use the scan instead, turn Automatic Analysis off, uncomment it and set the Actions secret `SONAR_TOKEN`.
 
 ## 10. How Tirion connects
 
@@ -244,6 +246,7 @@ TIRION_SESSION_COST_CAP_USD=<smaller of fix budget and night budget left>
 tirion --prompt "<fix instructions>"
        --prompt-permission-mode fail-on-ask
        --access workspace
+       --deny-tool shell
        --timeout <seconds>
        --session-id night-<nightId>-<issueKey>-a<attempt>-<random>
        --result-file state/fixes/<issueKey>-a<attempt>.json
@@ -254,7 +257,8 @@ tirion --prompt "<fix instructions>"
 All of these flags exist in the installed version, 0.5.0 [checked].
 
 - **Access:** `fail-on-ask` decides what happens when Tirion would ask; `--access` decides what makes it ask. `workspace` allows edits, builds and tests inside the clone, while destructive commands and most network requests ask, and therefore fail the run [checked].
-- **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files; do not install anything, as that needs the network and would end the run.
+- **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files; only read and edit files.
+- **No shell:** Tirion cannot run commands. In rehearsals, an `npm install` and an `rm -f` in its own optional checks each needed a permission and so discarded the fix [checked]. The crew runs the tests itself.
 - **Result:** exit 0 with classification `success` continues to the diff check. Exit 75 (connection lost) gets one new attempt. Anything else, including a refused permission or exit 143 (timeout), fails the fix, even if files were changed.
 - **Cannot start:** a failure before the model's first answer (`model_steps` is 0), such as a missing login, is a fault. It costs nothing and the issue does not count as tried.
 - **Environment:** only `PATH`, `HOME`, the temp directory, `USER` and `LOGNAME`. Without `USER`, Tirion cannot find its saved login on a Mac [checked].

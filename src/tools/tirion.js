@@ -76,6 +76,8 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
           ...["--prompt", prompt],
           ...["--prompt-permission-mode", "fail-on-ask"],
           ...["--access", "workspace"],
+          // It only edits files: a command that needs a permission would end the run and lose a good fix.
+          ...["--deny-tool", "shell"],
           ...["--timeout", String(timeoutSeconds)],
           ...["--session-id", sessionId],
           ...["--result-file", resultFile],

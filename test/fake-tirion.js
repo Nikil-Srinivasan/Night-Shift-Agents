@@ -25,6 +25,8 @@ const finish = (code, classification, error, modelSteps = 3) => {
 
 const scenarios = {
   nothing: () => {},
+  // A different change for each issue.
+  marks: () => appendFileSync("cart.js", `// ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}\n`),
   breaks: () => writeFileSync("cart.js", "broken\n"),
   suppresses: () => writeFileSync("cart.js", `${readFileSync("cart.js", "utf8")}// NOSONAR\n`),
   "edits-ci": () => {
