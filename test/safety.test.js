@@ -79,6 +79,27 @@ test("MAX_NIGHT_HOURS ends a night once the fix in progress is done", async (t) 
   assert.equal(state.paused, null);
 });
 
+test("MINUTES_BETWEEN_FIXES spreads the fixes over the night, up to its limits", async (t) => {
+  for (const [env, reason, hours] of [
+    ["MAX_FIXES_PER_NIGHT=8\nMAX_NIGHT_HOURS=8", "max fixes", [0, 1, 2, 3, 4, 5, 6, 7]],
+    ["MAX_FIXES_PER_NIGHT=8\nMAX_NIGHT_HOURS=2", "night length", [0, 1]],
+  ]) {
+    const start = Date.parse("2026-12-18T22:00:00Z");
+    let time = start;
+    const starts = [];
+    const onFix = () => {
+      starts.push((time - start) / 3_600_000);
+      time += 10 * 60_000;
+    };
+    const sleep = async (ms) => {
+      time += ms;
+    };
+    const state = await nightWith(t, `MINUTES_BETWEEN_FIXES=60\n${env}`, onFix, { now: () => new Date(time), sleep });
+    assert.equal(state.stopReason, reason);
+    assert.deepEqual(starts, hours);
+  }
+});
+
 test("a push may only name fix branches, in full", () => {
   assertSafeGit(["push", "--quiet", "--", "url", `${SHA}:${FIX}`]);
   assertSafeGit(["push", "--quiet", `--force-with-lease=${FIX}:${SHA}`, "--", "url", `:${FIX}`]);

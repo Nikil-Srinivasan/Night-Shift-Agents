@@ -14,6 +14,7 @@ const REQUIRED = [
 // Setting name: [key in config.limits, default, must be a whole number]
 const LIMITS = {
   MAX_FIXES_PER_NIGHT: ["maxFixes", 5, true],
+  MINUTES_BETWEEN_FIXES: ["minutesBetweenFixes", 0, false],
   NIGHT_BUDGET_USD: ["nightBudgetUsd", 10, false],
   FIX_BUDGET_USD: ["fixBudgetUsd", 2, false],
   MAX_NIGHT_HOURS: ["maxNightHours", 8, false],

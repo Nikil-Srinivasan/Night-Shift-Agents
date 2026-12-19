@@ -113,6 +113,11 @@ test("runs on the same date share one report and their spending is added up", ()
   assert.match(render(...run(1.25), ...run(2)), /^- Estimated spend: \$3\.25 \[2, 4\]$/m);
 });
 
+test("planned waits are named in the hours worked", () => {
+  const report = render({ event: "start" }, { event: "wait", until: "x" }, { event: "finish" });
+  assert.match(report, /^- Hours worked: .*, including planned waits between fixes \[1, 2, 3\]$/m);
+});
+
 test("text from the log cannot add Markdown, links or lines", () => {
   const report = render(
     { step: "pick_issue", status: "ok", issue: "A", file: "a`b.js" },

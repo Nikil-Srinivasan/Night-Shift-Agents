@@ -10,6 +10,7 @@ export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) 
     deadlineAt,
     reportDate: null,
     stopReason: null,
+    nextFixAt: null, // The earliest start of the next fix, when fixes are spread over the night.
     totals: { fixesStarted: 0, merged: 0, closed: 0, failed: 0, spentUsd: 0 },
     faultsInARow: 0,
     baselineTested: false, // Whether the target's tests passed this night without any change.

@@ -15,6 +15,7 @@ test("without a .env file, limits use the plan's defaults and every setting is m
   const config = loadConfig(join(tempDir(t), ".env"));
   assert.deepEqual(config.limits, {
     maxFixes: 5,
+    minutesBetweenFixes: 0,
     nightBudgetUsd: 10,
     fixBudgetUsd: 2,
     maxNightHours: 8,

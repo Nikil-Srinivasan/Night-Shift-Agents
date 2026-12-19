@@ -82,7 +82,7 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
   "schemaVersion": 1,
   "nightId": "2026-12-18",
   "status": "running",
-  "startedAt": "...", "deadlineAt": "...", "reportDate": null, "stopReason": null,
+  "startedAt": "...", "deadlineAt": "...", "reportDate": null, "stopReason": null, "nextFixAt": null,
   "totals": { "fixesStarted": 0, "merged": 0, "closed": 0, "failed": 0, "spentUsd": 0 },
   "faultsInARow": 0,
   "baselineTested": false,
@@ -140,7 +140,7 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 
 The Fixer's lines also carry the handoff, such as `message="Fixer handed js:S1481 in src/cart.js to Tirion -> tests passed -> committed"`. Failures end in `-> tests failed (exit 1) -> discarded`.
 
-Night-level events (`start`, `resume`, `stop`, `finish`) use the same format. A restart logs `event=resume message="resumed at step run_tests of issue AY1x"`. Values are escaped onto one line and known secret values are removed.
+Night-level events (`start`, `resume`, `wait`, `stop`, `finish`) use the same format. A restart logs `event=resume message="resumed at step run_tests of issue AY1x"`. Values are escaped onto one line and known secret values are removed.
 
 **No lost or doubled lines.** The line and its `seq` are saved in state first, then appended to the log. On restart, if the log does not contain that `seq`, the line is appended then.
 
@@ -180,6 +180,7 @@ The defaults are proposals and can be changed in `.env`.
 | Limit | Setting | Default | When reached |
 |---|---|---|---|
 | Fixes per night | `MAX_FIXES_PER_NIGHT` | 5 | No new fix starts; the report is written |
+| Pace | `MINUTES_BETWEEN_FIXES` | no wait | The next fix waits until this long after the start of the last one. If that is past the night length, the night ends |
 | Spend per night | `NIGHT_BUDGET_USD` | 10 | Same |
 | Spend per fix | `FIX_BUDGET_USD` | 2 | Tirion stops; the fix fails |
 | Night length | `MAX_NIGHT_HOURS` | 8 | No new fix starts; the fix in progress finishes, as each of its steps has its own time limit, then the report is written |

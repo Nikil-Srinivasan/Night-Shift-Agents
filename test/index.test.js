@@ -160,6 +160,38 @@ test("a STOP file prevents any fix, but the report still runs", async (t) => {
   assert.equal(reports, 1);
 });
 
+test("a night cut off while it waits for the next fix keeps the planned time, and STOP ends the wait", async (t) => {
+  const root = tempDir(t);
+  writeFileSync(join(root, ".env"), "MINUTES_BETWEEN_FIXES=60");
+  let time = Date.parse("2026-12-18T22:00:00Z");
+  const starts = [];
+  const crew = fakeCrew({
+    run_tirion: () => {
+      starts.push(new Date(time).toISOString());
+      return { status: "ok" };
+    },
+  });
+  const lines = [];
+  const options = { crew, now: () => new Date(time), print: (line) => lines.push(line) };
+  const cutOff = async () => {
+    throw new Error("cut off");
+  };
+  await assert.rejects(night(root, { ...options, sleep: cutOff }), /cut off/);
+  assert.equal(loadState(join(root, "state", "progress.json")).status, "running");
+
+  time += 20 * 60_000;
+  const sleep = async (ms) => {
+    time += ms;
+    if (starts.length === 2) writeFileSync(join(root, "STOP"), "");
+  };
+  const state = await night(root, { ...options, sleep });
+  assert.deepEqual(starts, ["2026-12-18T22:00:00.000Z", "2026-12-18T23:00:00.000Z"]);
+  assert.equal(state.stopReason, "STOP file");
+  assert.equal(state.status, "finished");
+  assert.ok(time < Date.parse("2026-12-18T23:01:00Z"));
+  assert.equal(lines.filter((line) => line.includes("event=wait until=2026-12-18T23:00:00.000Z")).length, 2);
+});
+
 test("three faults in a row stop the night and are logged", async (t) => {
   const lines = [];
   const crew = fakeCrew({

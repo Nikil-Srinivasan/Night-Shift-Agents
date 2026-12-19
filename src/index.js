@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createFixerSteps } from "./agents/fixer.js";
@@ -11,6 +12,8 @@ import { stopReason, stopRequested } from "./core/safety.js";
 import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
 import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
 import { createSonarClient } from "./tools/sonar.js";
+
+const WAIT_POLL_MS = 5000; // How soon a wait between fixes notices the STOP file.
 
 export const createCrew = ({ config, state, save, root, dryRun }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
@@ -78,7 +81,16 @@ export async function runNight({ root = process.cwd(), ...options }) {
   }
 }
 
-async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = console.log, now = () => new Date() }) {
+/** `now` and `sleep` are replaced in tests. */
+async function runLockedNight({
+  config,
+  dryRun,
+  root,
+  crew: givenCrew,
+  print = console.log,
+  now = () => new Date(),
+  sleep = delay,
+}) {
   const nightPath = join(root, "state", "progress.json");
   const statePath = dryRun ? join(root, "state", "dry-run-progress.json") : nightPath;
   const stopPath = join(root, "STOP");
@@ -168,15 +180,36 @@ async function runLockedNight({ config, dryRun, root, crew: givenCrew, print = c
     return run;
   };
 
+  /**
+   * Waits until the next fix may start, at a time kept in the state so a restart does not change it.
+   * Returns why the night ends instead, or null when a fix may start.
+   */
+  const waitForNextFix = async () => {
+    const intervalMs = config.limits.minutesBetweenFixes * 60_000;
+    if (state.nextFixAt) {
+      const startAt = Date.parse(state.nextFixAt);
+      if (startAt >= Date.parse(state.deadlineAt)) return "night length";
+      if (now().getTime() < startAt) log({ event: "wait", until: state.nextFixAt });
+      for (let left = startAt - now().getTime(); left > 0; left = startAt - now().getTime()) {
+        if (stopRequested(stopPath)) return "STOP file";
+        await sleep(Math.min(WAIT_POLL_MS, left));
+      }
+    }
+    state.nextFixAt = intervalMs > 0 ? new Date(now().getTime() + intervalMs).toISOString() : null;
+    return null;
+  };
+
   if (state.log.seq === 0) log({ event: "start", night: state.nightId, dry_run: dryRun });
   else log({ event: "resume", message: describeResume(state) });
 
   const workflow = fixWorkflow(steps, { dryRun });
   while (!state.stopReason) {
     // An unfinished fix is completed even if a limit has been reached since. Only STOP pauses it.
-    let reason = state.checkpoint
-      ? null
-      : stopReason({ state, limits: config.limits, stopPath, faultsInARow: state.faultsInARow, now: now() });
+    let reason = null;
+    if (!state.checkpoint) {
+      reason = stopReason({ state, limits: config.limits, stopPath, faultsInARow: state.faultsInARow, now: now() });
+      reason ??= await waitForNextFix();
+    }
     reason ??= stopReasonAfter(await runWorkflow(workflow), state);
     if (reason) {
       state.stopReason = reason;

@@ -74,8 +74,11 @@ function hoursWorked(entries) {
   const ms = sessions.reduce((sum, { first, last }) => sum + Date.parse(last.time) - Date.parse(first.time), 0);
   const minutes = Math.floor(ms / 60_000);
   const gaps = sessions.length > 1 ? ", without the gaps before restarts" : "";
+  const waits = entries.filter(({ event }) => event === "wait");
+  const waiting = waits.length > 0 ? ", including planned waits between fixes" : "";
   const [first, last] = [entries[0], entries.at(-1)];
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m, from ${first.time} to ${last.time}${gaps}${refs(first, last)}`;
+  const total = `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return `${total}, from ${first.time} to ${last.time}${waiting}${gaps}${refs(first, ...waits, last)}`;
 }
 
 /** Each run counts its own spending, and one log holds every run started on the same date. */

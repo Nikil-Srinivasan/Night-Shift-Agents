@@ -75,6 +75,7 @@ Optional limits, with their defaults:
 | Setting | Default |
 |---|---|
 | `MAX_FIXES_PER_NIGHT` | 5 |
+| `MINUTES_BETWEEN_FIXES` | No wait. Time from the start of one fix to the start of the next |
 | `NIGHT_BUDGET_USD` / `FIX_BUDGET_USD` | 10 / 2 (based on Tirion's cost estimate) |
 | `MAX_NIGHT_HOURS` | 8 (a fix in progress is allowed to finish) |
 | `TIRION_TIMEOUT_SECONDS` / `TEST_TIMEOUT_SECONDS` / `GATE_TIMEOUT_SECONDS` | 900 / 600 / 900 |
@@ -95,6 +96,17 @@ This lists the next 5 issues the crew would pick. It needs only the `SONAR_` set
 Set `MAX_FIXES_PER_NIGHT=1` in `.env`, run `npm run night`, and watch it. **This is a real run: it pushes a branch and merges the pull request if the gate passes.**
 
 ### 3. The night
+
+A fix can take only a few minutes, so without a pause the night can be over in under an hour. To spread the work over about 7 hours, set this in `.env`:
+
+```bash
+MAX_FIXES_PER_NIGHT=8
+MINUTES_BETWEEN_FIXES=60
+MAX_NIGHT_HOURS=8
+NIGHT_BUDGET_USD=16
+```
+
+The night still ends earlier if no issues are left or after 3 errors in a row. The log has a line for each wait.
 
 On a Mac:
 
