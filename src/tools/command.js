@@ -13,10 +13,12 @@ export function runCommand(command, args, options) {
 
 /**
  * Runs a program under Omega's subagent runner, as in cookbook recipe 52. It gets its own process
- * group, which is killed whole at the time limit, and only PATH, HOME, the temp directory and `env`:
- * never the crew's tokens. A failure is a status (`failed`, `timed_out`), not an exception.
+ * group, which is killed whole at the time limit, and only PATH, HOME, the temp directory, the user's
+ * name and `env`: never the crew's tokens. Tirion needs the name to find its saved login on a Mac. A failure is a status (`failed`, `timed_out`), not an exception.
  */
-export function runSupervised({ name, command, args, cwd, env = {}, timeoutMs }) {
+export function runSupervised({ name, command, args, cwd, env: extraEnv = {}, timeoutMs }) {
+  const { USER, LOGNAME } = process.env;
+  const env = { ...(USER && { USER }), ...(LOGNAME && { LOGNAME }), ...extraEnv };
   return new CommandSubagentRunner().run({
     task: name,
     stdin: "", // Nothing may wait for a person to type.

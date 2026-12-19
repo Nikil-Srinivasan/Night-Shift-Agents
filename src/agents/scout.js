@@ -1,3 +1,4 @@
+import { isProtectedFile } from "../core/safety.js";
 import { defineStep } from "../core/step.js";
 
 export const DRY_RUN_PICKS = 5;
@@ -34,13 +35,15 @@ function rankIssues(issues) {
   return ranked.map(({ issue }) => issue);
 }
 
+const fileOf = (issue) => issue.component.replace(`${issue.project}:`, "");
+
 const describeIssue = (issue) => ({
   issueKey: issue.key,
   rule: issue.rule,
   message: issue.message,
   severity: severityOf(issue),
   effort: issue.effort ?? null,
-  file: issue.component.replace(`${issue.project}:`, ""),
+  file: fileOf(issue),
   startLine: issue.textRange?.startLine ?? null,
   endLine: issue.textRange?.endLine ?? null,
 });
@@ -61,11 +64,13 @@ export function createScoutSteps({ sonar, state, dryRun }) {
       description: "Pick the next open SonarQube issue to fix.",
       execute: async () => {
         const open = await sonar.searchOpenIssues();
-        const untried = rankIssues(open.filter((issue) => !Object.hasOwn(state.attempted, issue.key)));
-        const counts = { candidates: untried.length, skipped: open.length - untried.length };
-        if (untried.length === 0) return { status: "none", log: counts };
-        if (dryRun) return { status: "listed", log: counts, picks: untried.slice(0, DRY_RUN_PICKS).map(describeIssue) };
-        const issue = describeIssue(untried[0]);
+        // The Fixer rejects every change to a protected file, so trying one would only waste a fix.
+        const fixable = open.filter((issue) => !Object.hasOwn(state.attempted, issue.key) && !isProtectedFile(fileOf(issue)));
+        const ranked = rankIssues(fixable);
+        const counts = { candidates: ranked.length, skipped: open.length - ranked.length };
+        if (ranked.length === 0) return { status: "none", log: counts };
+        if (dryRun) return { status: "listed", log: counts, picks: ranked.slice(0, DRY_RUN_PICKS).map(describeIssue) };
+        const issue = describeIssue(ranked[0]);
         const { rule, severity, effort, file, startLine: line } = issue;
         return { status: "ok", log: { rule, severity, effort, file, line, ...counts }, ...issue };
       },

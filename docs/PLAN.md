@@ -35,7 +35,7 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 
 | Agent | Does | Never does |
 |---|---|---|
-| **Scout** | Reads open issues, drops those already tried, picks the next one | Writes anything to SonarQube |
+| **Scout** | Reads open issues, drops those already tried or in files the Fixer may not change (section 8), picks the next one | Writes anything to SonarQube |
 | **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
 | **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
 | **Reporter** | Writes `reports/morning-<nightId>.md` from the night's log, and optionally posts it to Discord | Calls a model, looks anything up, or fills in missing facts |
@@ -67,7 +67,7 @@ Before every fix, `src/core/safety.js` checks all limits. After every step of a 
 
 Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded. A push or PR that GitHub refuses for this fix also goes there, after removing any branch it pushed. Other errors, such as a token without permission, are faults: three in a row stop the night.
 
-**The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`.
+**The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`. Once a night, `prepare_branch` first runs it on the unchanged target. If it fails there, every fix would be discarded, so that is a fault: no issue counts as tried and Tirion is not called.
 
 **Why step 10 exists.** The PR gate judges only new code. A passing gate means the fix added no new problems, *not* that the original issue is gone. The report shows the two results separately.
 
@@ -85,6 +85,7 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
   "startedAt": "...", "deadlineAt": "...", "reportDate": null, "stopReason": null,
   "totals": { "fixesStarted": 0, "merged": 0, "closed": 0, "failed": 0, "spentUsd": 0 },
   "faultsInARow": 0,
+  "baselineTested": false,
   "attempted": { "<issueKey>": { "nightId": "...", "outcome": "merged", "reason": null, "prNumber": 12 } },
   "current": { "issueKey": "...", "lastStep": "open_pr" },
   "checkpoint": { "...": "latest Omega checkpoint for the current fix" },
@@ -252,10 +253,12 @@ tirion --prompt "<fix instructions>"
 All of these flags exist in the installed version, 0.5.0 [checked].
 
 - **Access:** `fail-on-ask` decides what happens when Tirion would ask; `--access` decides what makes it ask. `workspace` allows edits, builds and tests inside the clone, while destructive commands and most network requests ask, and therefore fail the run [checked].
-- **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files.
+- **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files; do not install anything, as that needs the network and would end the run.
 - **Result:** exit 0 with classification `success` continues to the diff check. Exit 75 (connection lost) gets one new attempt. Anything else, including a refused permission or exit 143 (timeout), fails the fix, even if files were changed.
+- **Cannot start:** a failure before the model's first answer (`model_steps` is 0), such as a missing login, is a fault. It costs nothing and the issue does not count as tried.
+- **Environment:** only `PATH`, `HOME`, the temp directory, `USER` and `LOGNAME`. Without `USER`, Tirion cannot find its saved login on a Mac [checked].
 - **Backstop:** the crew kills the process if it outlives its own `--timeout` by 60 seconds.
-- **Cost:** read with `tirion sessions show <session-id> --json`.
+- **Cost:** read with `tirion sessions show <session-id> --json`, run inside the clone, as Tirion keeps sessions per folder [checked].
 
 ## 11. Build order and open decisions
 

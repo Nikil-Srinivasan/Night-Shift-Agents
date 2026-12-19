@@ -48,10 +48,14 @@ function killProcess(pid) {
 export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
   const [program, ...firstArgs] = command;
 
-  /** What a session cost in US dollars, or null when Tirion does not know the full cost. */
-  async function readCost(sessionId) {
+  /**
+   * What a session cost in US dollars, or null when Tirion does not know the full cost. Tirion finds a
+   * session only from the folder it ran in.
+   */
+  async function readCost(sessionId, cwd) {
     try {
-      const { stdout } = await runCommand(program, [...firstArgs, "sessions", "show", sessionId, "--json"], { timeout: 30_000 });
+      const args = [...firstArgs, "sessions", "show", sessionId, "--json"];
+      const { stdout } = await runCommand(program, args, { cwd, timeout: 30_000 });
       const { estimated_usd_micros: micros, pricing_coverage_unknown: incomplete } = JSON.parse(stdout).data.metadata.cost;
       return Number.isFinite(micros) && !incomplete ? micros / 1_000_000 : null;
     } catch {
@@ -84,13 +88,16 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
       });
       const result = readResult(resultFile);
       const ok = outcome.status === "succeeded" && result.exit_classification === "success";
+      // For example no login or no such model: the model never answered, so nothing was spent.
+      const neverStarted = result.exit_classification === "failure" && result.model_steps === 0;
       return {
         ok,
         exit: outcome.exitCode,
         classification: result.exit_classification ?? outcome.status,
         reason: ok ? null : failureReason(outcome, result),
         connectionLost: outcome.exitCode === CONNECTION_LOST,
-        costUsd: await readCost(sessionId),
+        neverStarted,
+        costUsd: neverStarted ? 0 : await readCost(sessionId, cwd),
       };
     },
 

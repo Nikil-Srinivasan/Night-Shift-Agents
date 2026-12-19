@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { BRANCH_PREFIX } from "../core/safety.js";
+import { BRANCH_PREFIX, isProtectedFile } from "../core/safety.js";
 import { defineStep } from "../core/step.js";
 import { runSupervised } from "../tools/command.js";
 import { clonePath, createGit, githubAuth, githubUrl } from "../tools/git.js";
@@ -19,7 +19,6 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: EMAIL,
 };
 
-const PROTECTED_FILE = /^\.github\/|(^|\/)(sonar-project\.properties|\.env[^/]*)$/;
 const TEST_FOLDER = /(^|\/)(tests?|__tests__|spec)\//i;
 const TEST_FILE = /[._-](test|spec)\.[^/]+$/i;
 const SUPPRESSION =
@@ -47,6 +46,8 @@ export function fixPrompt({ issueKey, rule, file, startLine, endLine, message })
     "Do not suppress the rule (for example with NOSONAR), and do not delete or weaken tests.",
     "Do not touch .github/, sonar-project.properties or .env files.",
     "Do not commit, push or switch branches. Nobody can answer questions.",
+    "Dependencies are not installed here. Do not install or download anything, in any folder: a command that needs",
+    "the network or a permission ends this run and discards your fix. The project's tests are run after you finish.",
   ].join("\n");
 }
 
@@ -87,6 +88,31 @@ export function createFixerSteps({
     rmSync(join(clone, ".git", "index.lock"), { force: true }); // A git killed in a crash leaves its lock.
     await git(["checkout", "--quiet", "--force", ...(branch ? ["-B", branch] : ["--detach"]), commit]);
     await git(["clean", "--quiet", "-ffdx"]);
+  }
+
+  const runTargetTests = () =>
+    runSupervised({
+      name: "target-tests",
+      command: "sh",
+      args: ["-c", config.targetTestCommand],
+      cwd: clone,
+      env: { CI: "true" },
+      timeoutMs: limits.testTimeoutSeconds * 1000,
+    });
+
+  /**
+   * Once a night, before Tirion is paid for: if the target's tests fail without any change, every fix
+   * would be discarded. That is a fault of the setup, so it is thrown and no issue counts as tried.
+   */
+  async function checkBaseline(baseSha) {
+    if (state.baselineTested) return;
+    await checkout(baseSha);
+    const { status, exitCode } = await runTargetTests();
+    if (status !== "succeeded") {
+      const problem = status === "timed_out" ? "run out of time" : `fail (exit ${exitCode})`;
+      throw new Error(`The target's tests ${problem} without any change. Check TARGET_TEST_COMMAND and the target`);
+    }
+    state.baselineTested = true;
   }
 
   /** The crew's commit for this issue at the tip of `ref`, with its parent; null when there is none. */
@@ -134,7 +160,7 @@ export function createFixerSteps({
     else if (files.length > limits.maxChangedFiles) problem = `change too large (${files.length} files)`;
     else if (Number.isNaN(lines)) problem = "change touches a binary file";
     else if (lines > limits.maxChangedLines) problem = `change too large (${lines} lines)`;
-    else if (files.some((file) => PROTECTED_FILE.test(file))) problem = "change touches a protected file";
+    else if (files.some(isProtectedFile)) problem = "change touches a protected file";
     else if (deleted.some(isTest)) problem = "change deletes tests";
     else if (addedLines.some((line) => SUPPRESSION.test(line))) problem = "change suppresses a rule";
     return { files, problem };
@@ -163,6 +189,8 @@ export function createFixerSteps({
       // An unknown cost counts as the full budget.
       result.costUsd ??= budgetUsd;
       state.totals.spentUsd += result.costUsd - budgetUsd;
+      // Every other issue would fail the same way, so this is a fault and the issue does not count as tried.
+      if (result.neverStarted) throw new Error(`Tirion could not start: ${result.reason}`);
       if (!result.connectionLost) break;
     }
     return result;
@@ -181,6 +209,7 @@ export function createFixerSteps({
         // A branch that already holds the crew's commit for this issue is reused; any other is rebuilt.
         const earlier = (await findFix(`refs/heads/${branch}`)) ?? (await findFix(`refs/remotes/origin/${branch}`));
         const baseSha = earlier?.baseSha ?? (await git(["rev-parse", "origin/HEAD"]));
+        await checkBaseline(baseSha);
         await checkout(earlier?.commitSha ?? baseSha, branch);
         const reused = Boolean(earlier);
         return { status: "ok", branch, baseSha, reused, log: { branch, base: baseSha.slice(0, 12), reused } };
@@ -210,14 +239,7 @@ export function createFixerSteps({
       description: "Run the target's tests.",
       execute: async () => {
         await restoreFix();
-        const { status, exitCode: exit } = await runSupervised({
-          name: "target-tests",
-          command: "sh",
-          args: ["-c", config.targetTestCommand],
-          cwd: clone,
-          env: { CI: "true" },
-          timeoutMs: limits.testTimeoutSeconds * 1000,
-        });
+        const { status, exitCode: exit } = await runTargetTests();
         if (status === "succeeded") return { status: "ok", log: { exit, message: handoff("tests passed") } };
         return discard(status === "timed_out" ? "tests ran out of time" : `tests failed (exit ${exit})`, { exit });
       },

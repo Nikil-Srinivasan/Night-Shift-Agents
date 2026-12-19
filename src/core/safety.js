@@ -19,6 +19,11 @@ const GITHUB_WRITES = [
   /^POST \/issues\/\d+\/comments$/,
 ];
 
+const PROTECTED_FILE = /^\.github\/|(^|\/)(sonar-project\.properties|\.env[^/]*)$/;
+
+/** Files no fix may touch. Scout skips their issues, and the Fixer rejects a change to one. */
+export const isProtectedFile = (file) => PROTECTED_FILE.test(file);
+
 export function assertFixBranch(branch) {
   if (!FIX_BRANCH.test(branch)) throw new Error(`Refusing to push to ${JSON.stringify(branch)}: only ${BRANCH_PREFIX}* is allowed`);
 }

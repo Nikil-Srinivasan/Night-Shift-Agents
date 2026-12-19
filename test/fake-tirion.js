@@ -7,7 +7,8 @@ const valueOf = (flag) => args[args.indexOf(flag) + 1];
 const fixed = "export const total = (items) => items.length;\n";
 
 if (args[0] === "sessions") {
-  if (scenario === "no-cost") process.exit(3);
+  // Like the real one, it knows a session only in the folder it ran in, here the target's clone.
+  if (scenario === "no-cost" || !existsSync("cart.js")) process.exit(3);
   const cost = { estimated_usd_micros: 250_000, pricing_coverage_unknown: scenario === "partial-cost" };
   console.log(JSON.stringify({ data: { metadata: { cost } } }));
   process.exit(0);
@@ -16,8 +17,9 @@ if (args[0] === "sessions") {
 const firstCall = !existsSync(callsFile);
 appendFileSync(callsFile, `${JSON.stringify({ args, cwd: process.cwd(), env: process.env, stdin: readFileSync(0, "utf8") })}\n`);
 
-const finish = (code, classification, error) => {
-  writeFileSync(valueOf("--result-file"), JSON.stringify({ exit_code: code, exit_classification: classification, error }));
+const finish = (code, classification, error, modelSteps = 3) => {
+  const result = { exit_code: code, exit_classification: classification, error, model_steps: modelSteps };
+  writeFileSync(valueOf("--result-file"), JSON.stringify(result));
   process.exit(code);
 };
 
@@ -37,6 +39,7 @@ const scenarios = {
     writeFileSync("cart.js", fixed);
     finish(1, "failure", "permission denied");
   },
+  "no-login": () => finish(1, "failure", "This plan is unavailable", 0),
   crashes: () => process.exit(9),
   "times-out": () => finish(143, "terminated"),
   offline: () => finish(75, "connection_lost"),

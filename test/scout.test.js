@@ -77,6 +77,15 @@ test("nothing is picked when every issue was tried", async () => {
   }
 });
 
+test("issues in files the Fixer may not change are skipped", async () => {
+  const files = [".github/workflows/ci.yml", "sonar-project.properties", "app/.env.local"];
+  const blocked = files.map((file, index) => sonarIssue(`P${index}`, { component: `proj:${file}`, effort: "1min" }));
+  const { issueKey, log } = await pick([...blocked, sonarIssue("NEXT", { effort: "1h" })]);
+  assert.equal(issueKey, "NEXT");
+  assert.deepEqual([log.candidates, log.skipped], [1, 3]);
+  assert.deepEqual(await pick(blocked), { status: "none", log: { candidates: 0, skipped: 3 } });
+});
+
 test("listed issues take one line each, even with a hostile message", async () => {
   const { picks } = await pick(
     [sonarIssue("A", { message: "one\n\u001b[2Jtwo" }), sonarIssue("B", { textRange: undefined, effort: undefined })],

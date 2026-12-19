@@ -118,6 +118,7 @@ test("Tirion runs headlessly in the clone, without the crew's tokens", async (t)
   assert.equal(valueOf("--timeout"), "30");
   assert.equal(env.TIRION_SESSION_COST_CAP_USD, "1.5");
   assert.equal(stdin, "");
+  assert.equal(env.USER, process.env.USER); // Without it, Tirion cannot find its login on a Mac.
   assert.equal(JSON.stringify(env).includes("fake-github"), false);
   assert.equal(readFileSync(join(f.clone, ".git", "config"), "utf8").includes("extraheader"), false);
 });
@@ -167,7 +168,7 @@ for (const [scenario, reason] of Object.entries(rejections)) {
 test("failing or slow tests discard the change", async (t) => {
   for (const [scenario, options, reason] of [
     ["breaks", {}, "tests failed (exit 3)"],
-    ["fixes", { testCommand: "sleep 20", limits: { testTimeoutSeconds: 1 } }, "tests ran out of time"],
+    ["fixes", { testCommand: "grep -q unused cart.js || sleep 20", limits: { testTimeoutSeconds: 1 } }, "tests ran out of time"],
   ]) {
     const f = setup(t, scenario, options);
     await f.run("prepare_branch");
@@ -178,6 +179,40 @@ test("failing or slow tests discard the change", async (t) => {
     assert.equal(branches(f.clone), "");
     assert.equal(readFileSync(join(f.clone, "cart.js"), "utf8"), ORIGINAL);
   }
+});
+
+test("the target's tests must pass without any change, checked once a night", async (t) => {
+  const f = setup(t, "fixes", { testCommand: "echo run >> ../baseline.txt; touch junk.txt" });
+  await f.run("prepare_branch");
+  assert.equal(existsSync(join(f.clone, "junk.txt")), false);
+  f.state.current = { ...ISSUE };
+  await f.run("prepare_branch");
+  assert.equal(readFileSync(join(f.root, "workdir", "baseline.txt"), "utf8"), "run\n");
+
+  const slow = { testCommand: "sleep 20", limits: { testTimeoutSeconds: 1 } };
+  await assert.rejects(setup(t, "fixes", slow).run("prepare_branch"), /run out of time without any change/);
+});
+
+test("a night whose target already fails its tests stops without calling Tirion or using up the issue", async (t) => {
+  const f = setup(t, "fixes", { testCommand: "exit 4" });
+  const crew = (options) => ({ ...fakeCrew({ pick_issue: () => ({ status: "ok", ...ISSUE }) }), fixer: f.stepsFor(options) });
+  const lines = [];
+  const root = join(f.root, "night");
+  const state = await runNight({ config: f.config, dryRun: false, root, crew, print: (line) => lines.push(line) });
+  assert.equal(state.stopReason, "repeated faults");
+  assert.deepEqual(state.attempted, {});
+  assert.equal(state.totals.spentUsd, 0);
+  assert.equal(f.calls().length, 0);
+  assert.match(lines.join("\n"), /event=fault .*step=prepare_branch .*fail \(exit 4\) without any change/);
+});
+
+test("a Tirion that cannot start is a fault: nothing is spent and the issue is not used up", async (t) => {
+  const f = setup(t, "no-login");
+  await f.run("prepare_branch");
+  await assert.rejects(f.run("run_tirion"), /^Error: Tirion could not start: .*This plan is unavailable$/);
+  assert.equal(f.state.totals.spentUsd, 0);
+  assert.equal(f.calls().length, 1);
+  assert.deepEqual(f.state.attempted, {});
 });
 
 test("a lost connection gets one new attempt from a clean tree", async (t) => {

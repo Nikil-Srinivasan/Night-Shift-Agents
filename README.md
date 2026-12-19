@@ -14,7 +14,7 @@ The crew does that work overnight, one issue at a time:
 
 | Agent | Job |
 |---|---|
-| **Scout** | Reads the open SonarQube issues, skips those already tried, and picks the most severe, then the smallest |
+| **Scout** | Reads the open SonarQube issues, skips those already tried or in files the crew may not change, and picks the most severe, then the smallest |
 | **Fixer** | Makes a clean branch, hands the issue to Tirion, checks the change, runs the target's tests, and commits only if they pass |
 | **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges on a pass; otherwise it closes the pull request and records why |
 | **Reporter** | Writes the morning report from the night's log. Every fact names the log lines it came from |
@@ -67,7 +67,7 @@ Then fill in `.env`. Git ignores it; never commit it.
 | `SONAR_REGION` | `eu` or `us` |
 | `GITHUB_TOKEN` | A token limited to the target repo, with write access to contents and pull requests |
 | `TARGET_REPO` | `owner/name` |
-| `TARGET_TEST_COMMAND` | Must also install dependencies, because tests run in a clean checkout. For example `npm ci && npm test` |
+| `TARGET_TEST_COMMAND` | Must also install dependencies, because tests run in a clean checkout. It must pass on the unchanged target; the crew checks that before it calls Tirion. For example `npm ci && npm test` |
 | `DISCORD_WEBHOOK_URL` | Optional: also posts the report to Discord |
 
 Optional limits, with their defaults:
