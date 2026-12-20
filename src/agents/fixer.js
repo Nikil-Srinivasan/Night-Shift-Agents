@@ -58,7 +58,7 @@ export function createFixerSteps({
   save,
   root,
   remoteUrl = githubUrl(config.targetRepo),
-  tirion = createTirion({ timeoutSeconds: config.limits?.tirionTimeoutSeconds }),
+  tirion = createTirion({ timeoutSeconds: config.limits?.tirionTimeoutSeconds, settingsPath: config.tirionSettings }),
 }) {
   const { limits } = config;
   const clone = clonePath(root, config.targetRepo);

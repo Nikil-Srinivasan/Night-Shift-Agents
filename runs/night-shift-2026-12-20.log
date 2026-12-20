@@ -1,0 +1,18 @@
+2026-12-20T12:01:50.843Z seq=1 event=start night=2026-12-20 dry_run=false
+2026-12-20T12:01:51.411Z seq=2 agent=scout step=pick_issue issue=AaKPZmyLd-j9UU8pCF86 status=ok rule=javascript:S2699 severity=BLOCKER effort=10min file=test/browser.spec.js line=5 candidates=59 skipped=9 ms=551
+2026-12-20T12:02:23.050Z seq=3 agent=fixer step=prepare_branch issue=AaKPZmyLd-j9UU8pCF86 status=ok branch=nightcrew/AaKPZmyLd-j9UU8pCF86 base=eafca5bdac74 reused=false ms=31635
+2026-12-20T12:02:34.142Z seq=4 agent=fixer step=run_tirion issue=AaKPZmyLd-j9UU8pCF86 status=ok attempt=1 exit=0 class=success cost_usd=0.167528 files=1 message="Fixer handed javascript:S2699 in test/browser.spec.js to Tirion -> change ready" ms=11080
+2026-12-20T12:02:43.073Z seq=5 agent=fixer step=run_tests issue=AaKPZmyLd-j9UU8pCF86 status=ok exit=0 message="Fixer handed javascript:S2699 in test/browser.spec.js to Tirion -> tests passed" ms=8927
+2026-12-20T12:02:45.897Z seq=6 agent=fixer step=commit_fix issue=AaKPZmyLd-j9UU8pCF86 status=ok sha=693a8a2a0472 message="Fixer handed javascript:S2699 in test/browser.spec.js to Tirion -> tests passed -> committed" ms=2816
+2026-12-20T12:02:48.561Z seq=7 agent=gatekeeper step=push_branch issue=AaKPZmyLd-j9UU8pCF86 status=ok branch=nightcrew/AaKPZmyLd-j9UU8pCF86 sha=693a8a2a0472 ms=2652
+2026-12-20T12:02:50.947Z seq=8 agent=gatekeeper step=open_pr issue=AaKPZmyLd-j9UU8pCF86 status=ok pr=1 url=https://github.com/Nikil-Srinivasan/dayjs/pull/1 reused=false ms=2378
+2026-12-20T12:02:58.532Z seq=9 event=resume message="resumed at step wait_for_gate of issue AaKPZmyLd-j9UU8pCF86"
+2026-12-20T12:03:31.298Z seq=10 agent=gatekeeper step=wait_for_gate issue=AaKPZmyLd-j9UU8pCF86 status=ok pr=1 gate=OK polls=3 ms=32747
+2026-12-20T12:03:37.178Z seq=11 agent=gatekeeper step=merge_pr issue=AaKPZmyLd-j9UU8pCF86 status=ok pr=1 sha=3fa0a580c61a ms=5867
+2026-12-20T12:04:44.937Z seq=12 agent=gatekeeper step=confirm_on_main issue=AaKPZmyLd-j9UU8pCF86 status=ok issue_status=fixed polls=5 ms=67752
+2026-12-20T12:04:44.946Z seq=13 agent=gatekeeper step=record_outcome issue=AaKPZmyLd-j9UU8pCF86 status=ok outcome=merged pr=1 spent_usd=0.1675279999999999 ms=2
+2026-12-20T12:04:44.968Z seq=14 event=stop reason="max fixes"
+2026-12-20T12:04:45.706Z seq=15 agent=gatekeeper step=check_main_gate status=ok main_gate=OK main_sha=3fa0a580c61a ms=727
+2026-12-20T12:04:45.716Z seq=16 agent=reporter step=write_report status=ok path=reports/morning-2026-12-20.md ms=3
+2026-12-20T12:04:45.722Z seq=17 agent=reporter step=post_report status=skipped ms=0
+2026-12-20T12:04:45.736Z seq=18 event=finish status=finished fixes=1 spent_usd=0.1675279999999999

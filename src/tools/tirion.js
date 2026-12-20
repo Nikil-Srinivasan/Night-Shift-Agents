@@ -45,7 +45,7 @@ function killProcess(pid) {
 }
 
 /** The headless Tirion CLI. `command` is replaced in tests. */
-export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
+export function createTirion({ timeoutSeconds, settingsPath, command = ["tirion"] }) {
   const [program, ...firstArgs] = command;
 
   /**
@@ -85,7 +85,10 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
           "--quiet",
         ],
         cwd,
-        env: { TIRION_SESSION_COST_CAP_USD: String(budgetUsd) },
+        env: {
+          TIRION_SESSION_COST_CAP_USD: String(budgetUsd),
+          ...(settingsPath && { TIRION_SETTINGS_PATH: settingsPath }),
+        },
         timeoutMs: (timeoutSeconds + GRACE_SECONDS) * 1000,
       });
       const result = readResult(resultFile);
