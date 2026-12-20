@@ -227,13 +227,15 @@ test("a Tirion that cannot start is a fault: nothing is spent and the issue is n
   assert.deepEqual(f.state.attempted, {});
 });
 
-test("a lost connection gets one new attempt from a clean tree", async (t) => {
-  const f = setup(t, "reconnects");
-  await f.run("prepare_branch");
-  assert.equal((await f.run("run_tirion")).status, "ok");
-  const ids = f.calls().map(({ args }) => args[args.indexOf("--session-id") + 1]);
-  assert.equal(new Set(ids).size, 2);
-  assert.equal(f.state.totals.spentUsd, 0.5);
+test("a lost connection or an unreadable reply gets one new attempt from a clean tree", async (t) => {
+  for (const scenario of ["reconnects", "garbles"]) {
+    const f = setup(t, scenario);
+    await f.run("prepare_branch");
+    assert.equal((await f.run("run_tirion")).status, "ok");
+    const ids = f.calls().map(({ args }) => args[args.indexOf("--session-id") + 1]);
+    assert.equal(new Set(ids).size, 2);
+    assert.equal(f.state.totals.spentUsd, 0.5);
+  }
 });
 
 test("an unknown or incomplete cost counts as the full budget", async (t) => {

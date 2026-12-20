@@ -259,9 +259,10 @@ All of these flags exist in the installed version, 0.5.0 [checked].
 - **Access:** `fail-on-ask` decides what happens when Tirion would ask; `--access` decides what makes it ask. `workspace` allows edits, builds and tests inside the clone, while destructive commands and most network requests ask, and therefore fail the run [checked].
 - **Instructions contain:** the rule, message, file and lines; make the smallest fix; add or update a test when behaviour changes; do not suppress the rule; do not commit, push or touch CI files; only read and edit files.
 - **No shell:** Tirion cannot run commands. In rehearsals, an `npm install` and an `rm -f` in its own optional checks each needed a permission and so discarded the fix [checked]. The crew runs the tests itself.
-- **Result:** exit 0 with classification `success` continues to the diff check. Exit 75 (connection lost) gets one new attempt. Anything else, including a refused permission or exit 143 (timeout), fails the fix, even if files were changed.
+- **Result:** exit 0 with classification `success` continues to the diff check. Exit 75 (connection lost), or a model reply that could not be read, gets one new attempt. Anything else, including a refused permission or exit 143 (timeout), fails the fix, even if files were changed.
 - **Cannot start:** a failure before the model's first answer (`model_steps` is 0), such as a missing login, is a fault. It costs nothing and the issue does not count as tried.
 - **Environment:** only `PATH`, `HOME`, the temp directory, `USER` and `LOGNAME`. Without `USER`, Tirion cannot find its saved login on a Mac [checked].
+- **Another model:** `TIRION_SETTINGS` names a settings file, passed to Tirion as `TIRION_SETTINGS_PATH`. It replaces the user's own settings for the crew's runs only. `local-model.toml` uses a local gpt-oss-20b [checked].
 - **Backstop:** the crew kills the process if it outlives its own `--timeout` by 60 seconds.
 - **Cost:** read with `tirion sessions show <session-id> --json`, run inside the clone, as Tirion keeps sessions per folder [checked].
 
