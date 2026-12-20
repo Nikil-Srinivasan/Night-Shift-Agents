@@ -59,7 +59,7 @@ function setup(t, scenario = "fixes", { testCommand = TEST_COMMAND, limits = {} 
         save,
         root,
         remoteUrl: remote,
-        tirion: createTirion({ timeoutSeconds: 30, command: [process.execPath, FAKE, scenario, callsFile] }),
+        tirion: createTirion({ timeoutSeconds: 30, settingsPath: config.tirionSettings, command: [process.execPath, FAKE, scenario, callsFile] }),
       }),
     restart() {
       fixture.state = loadState(statePath);
@@ -122,6 +122,17 @@ test("Tirion runs headlessly in the clone, without the crew's tokens", async (t)
   assert.equal(env.USER, process.env.USER); // Without it, Tirion cannot find its login on a Mac.
   assert.equal(JSON.stringify(env).includes("fake-github"), false);
   assert.equal(readFileSync(join(f.clone, ".git", "config"), "utf8").includes("extraheader"), false);
+});
+
+test("Tirion uses the user's own settings unless another file is set", async (t) => {
+  for (const settings of [undefined, "/night/local-model.toml"]) {
+    const f = setup(t);
+    f.config.tirionSettings = settings;
+    f.restart();
+    await f.run("prepare_branch");
+    await f.run("run_tirion");
+    assert.equal(f.calls()[0].env.TIRION_SETTINGS_PATH, settings);
+  }
 });
 
 test("the prompt names the issue and quotes its text as data", () => {
@@ -216,13 +227,15 @@ test("a Tirion that cannot start is a fault: nothing is spent and the issue is n
   assert.deepEqual(f.state.attempted, {});
 });
 
-test("a lost connection gets one new attempt from a clean tree", async (t) => {
-  const f = setup(t, "reconnects");
-  await f.run("prepare_branch");
-  assert.equal((await f.run("run_tirion")).status, "ok");
-  const ids = f.calls().map(({ args }) => args[args.indexOf("--session-id") + 1]);
-  assert.equal(new Set(ids).size, 2);
-  assert.equal(f.state.totals.spentUsd, 0.5);
+test("a lost connection or an unreadable reply gets one new attempt from a clean tree", async (t) => {
+  for (const scenario of ["reconnects", "garbles"]) {
+    const f = setup(t, scenario);
+    await f.run("prepare_branch");
+    assert.equal((await f.run("run_tirion")).status, "ok");
+    const ids = f.calls().map(({ args }) => args[args.indexOf("--session-id") + 1]);
+    assert.equal(new Set(ids).size, 2);
+    assert.equal(f.state.totals.spentUsd, 0.5);
+  }
 });
 
 test("an unknown or incomplete cost counts as the full budget", async (t) => {

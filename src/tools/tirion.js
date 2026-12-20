@@ -45,7 +45,7 @@ function killProcess(pid) {
 }
 
 /** The headless Tirion CLI. `command` is replaced in tests. */
-export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
+export function createTirion({ timeoutSeconds, settingsPath, command = ["tirion"] }) {
   const [program, ...firstArgs] = command;
 
   /**
@@ -85,7 +85,10 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
           "--quiet",
         ],
         cwd,
-        env: { TIRION_SESSION_COST_CAP_USD: String(budgetUsd) },
+        env: {
+          TIRION_SESSION_COST_CAP_USD: String(budgetUsd),
+          ...(settingsPath && { TIRION_SETTINGS_PATH: settingsPath }),
+        },
         timeoutMs: (timeoutSeconds + GRACE_SECONDS) * 1000,
       });
       const result = readResult(resultFile);
@@ -97,7 +100,8 @@ export function createTirion({ timeoutSeconds, command = ["tirion"] }) {
         exit: outcome.exitCode,
         classification: result.exit_classification ?? outcome.status,
         reason: ok ? null : failureReason(outcome, result),
-        connectionLost: outcome.exitCode === CONNECTION_LOST,
+        // A local model now and then sends a reply its server cannot read. A new attempt usually works.
+        connectionLost: outcome.exitCode === CONNECTION_LOST || (!ok && /provider stream failed/.test(result.error)),
         neverStarted,
         costUsd: neverStarted ? 0 : await readCost(sessionId, cwd),
       };

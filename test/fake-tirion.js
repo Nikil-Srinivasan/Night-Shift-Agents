@@ -49,6 +49,10 @@ const scenarios = {
     writeFileSync("cart.js", firstCall ? "half" : fixed);
     if (firstCall) finish(75, "connection_lost");
   },
+  garbles: () => {
+    writeFileSync("cart.js", firstCall ? "half" : fixed);
+    if (firstCall) finish(1, "failure", "provider stream failed: unreadable output (code=500)");
+  },
   commits: () => {
     writeFileSync("cart.js", fixed);
     execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qam", "mine"]);

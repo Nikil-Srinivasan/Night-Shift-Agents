@@ -1,0 +1,18 @@
+# Tirion settings for a night on a model that runs on this computer. The crew uses this file instead of
+# your own Tirion settings when .env has TIRION_SETTINGS=local-model.toml. Start the model first:
+#   llama-server -hf ggml-org/gpt-oss-20b-GGUF --jinja -c 65536 -np 1 --host 127.0.0.1 --port 9931
+schema_version = 1
+
+[traces]
+uploads_enabled = false
+
+[provider_profiles.llamacpp]
+service = "llamacpp"
+base_url = "http://127.0.0.1:9931/v1"
+
+[model_profiles.local]
+provider_profile = "llamacpp"
+base_model = "ggml-org/gpt-oss-20b-GGUF"
+
+[roles]
+build = "local"

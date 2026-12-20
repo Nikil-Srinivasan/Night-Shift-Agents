@@ -71,6 +71,15 @@ test("the Discord webhook is optional and kept out of the log", (t) => {
   assert.deepEqual(config.secrets, [url]);
 });
 
+test("a Tirion settings file is found beside .env, and must exist", (t) => {
+  assert.equal(load(t, "").tirionSettings, undefined);
+  const root = tempDir(t);
+  writeFileSync(join(root, ".env"), "TIRION_SETTINGS=local.toml");
+  assert.throws(() => loadConfig(join(root, ".env")), /TIRION_SETTINGS: there is no file .*local\.toml/);
+  writeFileSync(join(root, "local.toml"), "");
+  assert.equal(loadConfig(join(root, ".env")).tirionSettings, join(root, "local.toml"));
+});
+
 test("invalid settings are refused by name", (t) => {
   for (const value of ["0", "-1", "lots", "1.5", "Infinity"]) {
     assert.throws(() => load(t, `MAX_FIXES_PER_NIGHT=${value}`), /MAX_FIXES_PER_NIGHT must be a positive whole number/);

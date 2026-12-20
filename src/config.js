@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { parseEnv } from "node:util";
 
 const REQUIRED = [
@@ -62,7 +63,13 @@ export function loadConfig(envPath = ".env") {
     throw new Error("DISCORD_WEBHOOK_URL must be a Discord webhook address");
   }
 
+  // Optional: a Tirion settings file used instead of the user's own, for example for a local model.
+  const settingsFile = read("TIRION_SETTINGS");
+  const tirionSettings = settingsFile && resolve(dirname(envPath), settingsFile);
+  if (tirionSettings && !existsSync(tirionSettings)) throw new Error(`TIRION_SETTINGS: there is no file ${tirionSettings}`);
+
   return {
+    tirionSettings,
     sonar: {
       token: read("SONAR_TOKEN"),
       org: read("SONAR_ORG"),

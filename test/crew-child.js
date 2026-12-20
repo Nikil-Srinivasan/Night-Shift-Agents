@@ -18,7 +18,7 @@ globalThis.fetch = (address, options) => {
 };
 
 const config = loadConfig(join(root, ".env"));
-const tirion = createTirion({ timeoutSeconds: config.limits.tirionTimeoutSeconds, command });
+const tirion = createTirion({ timeoutSeconds: config.limits.tirionTimeoutSeconds, settingsPath: config.tirionSettings, command });
 const clone = clonePath(root, config.targetRepo);
 const github = createGithubClient({ token: config.githubToken, repo: config.targetRepo, clone, remoteUrl });
 const crew = (options) => ({

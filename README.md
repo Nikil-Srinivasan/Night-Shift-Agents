@@ -69,6 +69,7 @@ Then fill in `.env`. Git ignores it; never commit it.
 | `TARGET_REPO` | `owner/name` |
 | `TARGET_TEST_COMMAND` | Must also install dependencies, because tests run in a clean checkout. It must pass on the unchanged target; the crew checks that before it calls Tirion. For example `npm ci && npm test` |
 | `DISCORD_WEBHOOK_URL` | Optional: also posts the report to Discord |
+| `TIRION_SETTINGS` | Optional: a Tirion settings file to use instead of your own, such as `local-model.toml` |
 
 Optional limits, with their defaults:
 
@@ -113,6 +114,17 @@ NIGHT_BUDGET_USD=16
 ```
 
 The night still ends earlier if no issues are left or after 3 errors in a row. The log has a line for each wait.
+
+**With a free local model.** Tirion can use a model on your own computer instead of a paid one. `local-model.toml` is set up for gpt-oss-20b on llama.cpp, a download of about 12 GB, tried on a Mac with 24 GB of memory. Keep this running in a second terminal for the whole night; it starts the model again if it stops:
+
+```bash
+while true; do
+  llama-server -hf ggml-org/gpt-oss-20b-GGUF --jinja -c 65536 -np 1 --host 127.0.0.1 --port 9931
+  sleep 5
+done
+```
+
+Then set `TIRION_SETTINGS=local-model.toml` in `.env`.
 
 On a Mac:
 
