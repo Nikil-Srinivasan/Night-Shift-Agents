@@ -16,3 +16,84 @@
 2026-12-20T12:04:45.716Z seq=16 agent=reporter step=write_report status=ok path=reports/morning-2026-12-20.md ms=3
 2026-12-20T12:04:45.722Z seq=17 agent=reporter step=post_report status=skipped ms=0
 2026-12-20T12:04:45.736Z seq=18 event=finish status=finished fixes=1 spent_usd=0.1675279999999999
+2026-12-20T15:01:14.467Z seq=1 event=start night=2026-12-20 dry_run=false
+2026-12-20T15:01:15.003Z seq=2 agent=scout step=pick_issue issue=AaKPZmvpd-j9UU8pCF8I status=ok rule=javascript:S7773 severity=MEDIUM effort=2min file=src/plugin/timezone/index.js line=53 candidates=58 skipped=9 ms=518
+2026-12-20T15:01:38.969Z seq=3 agent=fixer step=prepare_branch issue=AaKPZmvpd-j9UU8pCF8I status=ok branch=nightcrew/AaKPZmvpd-j9UU8pCF8I base=3fa0a580c61a reused=false ms=23957
+2026-12-20T15:01:50.373Z seq=4 agent=fixer step=run_tirion issue=AaKPZmvpd-j9UU8pCF8I status=ok attempt=1 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> change ready" ms=11396
+2026-12-20T15:01:59.383Z seq=5 agent=fixer step=run_tests issue=AaKPZmvpd-j9UU8pCF8I status=ok exit=0 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> tests passed" ms=9004
+2026-12-20T15:02:02.219Z seq=6 agent=fixer step=commit_fix issue=AaKPZmvpd-j9UU8pCF8I status=ok sha=01639834cb43 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> tests passed -> committed" ms=2831
+2026-12-20T15:02:04.869Z seq=7 agent=gatekeeper step=push_branch issue=AaKPZmvpd-j9UU8pCF8I status=ok branch=nightcrew/AaKPZmvpd-j9UU8pCF8I sha=01639834cb43 ms=2636
+2026-12-20T15:02:07.277Z seq=8 agent=gatekeeper step=open_pr issue=AaKPZmvpd-j9UU8pCF8I status=ok pr=2 url=https://github.com/Nikil-Srinivasan/dayjs/pull/2 reused=false ms=2401
+2026-12-20T15:02:56.467Z seq=9 agent=gatekeeper step=wait_for_gate issue=AaKPZmvpd-j9UU8pCF8I status=ok pr=2 gate=OK polls=4 ms=49181
+2026-12-20T15:03:02.797Z seq=10 agent=gatekeeper step=merge_pr issue=AaKPZmvpd-j9UU8pCF8I status=ok pr=2 sha=1258f859ff89 ms=6324
+2026-12-20T15:04:09.411Z seq=11 agent=gatekeeper step=confirm_on_main issue=AaKPZmvpd-j9UU8pCF8I status=ok issue_status=fixed polls=5 ms=66607
+2026-12-20T15:04:09.429Z seq=12 agent=gatekeeper step=record_outcome issue=AaKPZmvpd-j9UU8pCF8I status=ok outcome=merged pr=2 spent_usd=0 ms=3
+2026-12-20T15:04:09.453Z seq=13 event=wait until=2026-12-20T16:01:14.474Z
+2026-12-20T16:01:15.902Z seq=14 agent=scout step=pick_issue issue=AaKPZmvpd-j9UU8pCF8J status=ok rule=javascript:S7773 severity=MEDIUM effort=2min file=src/plugin/timezone/index.js line=145 candidates=57 skipped=9 ms=1410
+2026-12-20T16:01:17.123Z seq=15 agent=fixer step=prepare_branch issue=AaKPZmvpd-j9UU8pCF8J status=ok branch=nightcrew/AaKPZmvpd-j9UU8pCF8J base=1258f859ff89 reused=false ms=1213
+2026-12-20T16:01:52.323Z seq=16 agent=fixer step=run_tirion issue=AaKPZmvpd-j9UU8pCF8J status=ok attempt=1 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> change ready" ms=35194
+2026-12-20T16:02:16.166Z seq=17 agent=fixer step=run_tests issue=AaKPZmvpd-j9UU8pCF8J status=ok exit=0 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> tests passed" ms=23836
+2026-12-20T16:02:18.942Z seq=18 agent=fixer step=commit_fix issue=AaKPZmvpd-j9UU8pCF8J status=ok sha=dd15d05e20d9 message="Fixer handed javascript:S7773 in src/plugin/timezone/index.js to Tirion -> tests passed -> committed" ms=2771
+2026-12-20T16:02:21.486Z seq=19 agent=gatekeeper step=push_branch issue=AaKPZmvpd-j9UU8pCF8J status=ok branch=nightcrew/AaKPZmvpd-j9UU8pCF8J sha=dd15d05e20d9 ms=2532
+2026-12-20T16:02:24.051Z seq=20 agent=gatekeeper step=open_pr issue=AaKPZmvpd-j9UU8pCF8J status=ok pr=3 url=https://github.com/Nikil-Srinivasan/dayjs/pull/3 reused=false ms=2557
+2026-12-20T16:03:12.350Z seq=21 agent=gatekeeper step=wait_for_gate issue=AaKPZmvpd-j9UU8pCF8J status=ok pr=3 gate=OK polls=4 ms=48291
+2026-12-20T16:03:18.002Z seq=22 agent=gatekeeper step=merge_pr issue=AaKPZmvpd-j9UU8pCF8J status=ok pr=3 sha=e336eb63d8e4 ms=5643
+2026-12-20T16:04:23.110Z seq=23 agent=gatekeeper step=confirm_on_main issue=AaKPZmvpd-j9UU8pCF8J status=ok issue_status=fixed polls=5 ms=65102
+2026-12-20T16:04:23.117Z seq=24 agent=gatekeeper step=record_outcome issue=AaKPZmvpd-j9UU8pCF8J status=ok outcome=merged pr=3 spent_usd=0 ms=1
+2026-12-20T16:04:23.140Z seq=25 event=wait until=2026-12-20T17:01:14.476Z
+2026-12-20T17:01:15.797Z seq=26 agent=scout step=pick_issue issue=AaKPZmwwd-j9UU8pCF8M status=ok rule=javascript:S7773 severity=MEDIUM effort=2min file=src/index.js line=65 candidates=56 skipped=9 ms=1301
+2026-12-20T17:01:17.021Z seq=27 agent=fixer step=prepare_branch issue=AaKPZmwwd-j9UU8pCF8M status=ok branch=nightcrew/AaKPZmwwd-j9UU8pCF8M base=e336eb63d8e4 reused=false ms=1218
+2026-12-20T17:01:44.108Z seq=28 agent=fixer step=run_tirion issue=AaKPZmwwd-j9UU8pCF8M status=ok attempt=1 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S7773 in src/index.js to Tirion -> change ready" ms=27083
+2026-12-20T17:02:15.231Z seq=29 agent=fixer step=run_tests issue=AaKPZmwwd-j9UU8pCF8M status=ok exit=0 message="Fixer handed javascript:S7773 in src/index.js to Tirion -> tests passed" ms=31118
+2026-12-20T17:02:18.182Z seq=30 agent=fixer step=commit_fix issue=AaKPZmwwd-j9UU8pCF8M status=ok sha=64e492673048 message="Fixer handed javascript:S7773 in src/index.js to Tirion -> tests passed -> committed" ms=2945
+2026-12-20T17:02:20.710Z seq=31 agent=gatekeeper step=push_branch issue=AaKPZmwwd-j9UU8pCF8M status=ok branch=nightcrew/AaKPZmwwd-j9UU8pCF8M sha=64e492673048 ms=2519
+2026-12-20T17:02:23.264Z seq=32 agent=gatekeeper step=open_pr issue=AaKPZmwwd-j9UU8pCF8M status=ok pr=4 url=https://github.com/Nikil-Srinivasan/dayjs/pull/4 reused=false ms=2542
+2026-12-20T17:02:55.624Z seq=33 agent=gatekeeper step=wait_for_gate issue=AaKPZmwwd-j9UU8pCF8M status=ok pr=4 gate=OK polls=3 ms=32352
+2026-12-20T17:03:01.154Z seq=34 agent=gatekeeper step=merge_pr issue=AaKPZmwwd-j9UU8pCF8M status=ok pr=4 sha=2814a07f52bf ms=5524
+2026-12-20T17:03:50.450Z seq=35 agent=gatekeeper step=confirm_on_main issue=AaKPZmwwd-j9UU8pCF8M status=ok issue_status=fixed polls=4 ms=49288
+2026-12-20T17:03:50.462Z seq=36 agent=gatekeeper step=record_outcome issue=AaKPZmwwd-j9UU8pCF8M status=ok outcome=merged pr=4 spent_usd=0 ms=2
+2026-12-20T17:03:50.485Z seq=37 event=wait until=2026-12-20T18:01:14.479Z
+2026-12-20T18:01:15.616Z seq=38 agent=scout step=pick_issue issue=AaKPZmxSd-j9UU8pCF80 status=ok rule=javascript:S8784 severity=MEDIUM effort=5min file=test/plugin/duration.test.js line=274 candidates=55 skipped=9 ms=1118
+2026-12-20T18:01:16.828Z seq=39 agent=fixer step=prepare_branch issue=AaKPZmxSd-j9UU8pCF80 status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF80 base=2814a07f52bf reused=false ms=1203
+2026-12-20T18:17:00.079Z seq=40 agent=fixer step=run_tirion issue=AaKPZmxSd-j9UU8pCF80 status=failed attempt=2 exit=1 class=failure cost_usd=0 reason="Tirion failed (exit 1): provider stream failed: The model produced output that does not match the expected peg-native format (type=server_error, code=500); gave up after 5 reconnect attempts over 34s; try again" message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> Tirion failed (exit 1): provider stream failed: The model produced output that does not match the expected peg-native format (type=server_error, code=500); gave up after 5 reconnect attempts over 34s; try again -> discarded" ms=943245
+2026-12-20T18:17:00.085Z seq=41 agent=gatekeeper step=record_outcome issue=AaKPZmxSd-j9UU8pCF80 status=ok outcome=failed reason="Tirion failed (exit 1): provider stream failed: The model produced output that does not match the expected peg-native format (type=server_error, code=500); gave up after 5 reconnect attempts over 34s; try again" spent_usd=0 ms=0
+2026-12-20T18:17:00.100Z seq=42 event=wait until=2026-12-20T19:01:14.482Z
+2026-12-20T19:01:15.561Z seq=43 agent=scout step=pick_issue issue=AaKPZmxSd-j9UU8pCF81 status=ok rule=javascript:S8784 severity=MEDIUM effort=5min file=test/plugin/duration.test.js line=275 candidates=54 skipped=10 ms=1065
+2026-12-20T19:01:16.416Z seq=44 agent=fixer step=prepare_branch issue=AaKPZmxSd-j9UU8pCF81 status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF81 base=2814a07f52bf reused=false ms=848
+2026-12-20T19:04:30.346Z seq=45 agent=fixer step=run_tirion issue=AaKPZmxSd-j9UU8pCF81 status=ok attempt=1 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> change ready" ms=193925
+2026-12-20T19:04:53.633Z seq=46 agent=fixer step=run_tests issue=AaKPZmxSd-j9UU8pCF81 status=failed exit=1 reason="tests failed (exit 1)" message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> tests failed (exit 1) -> discarded" ms=23282
+2026-12-20T19:04:53.642Z seq=47 agent=gatekeeper step=record_outcome issue=AaKPZmxSd-j9UU8pCF81 status=ok outcome=failed reason="tests failed (exit 1)" spent_usd=0 ms=1
+2026-12-20T19:04:53.684Z seq=48 event=wait until=2026-12-20T20:01:14.484Z
+2026-12-20T20:01:16.131Z seq=49 agent=scout step=pick_issue issue=AaKPZmxSd-j9UU8pCF82 status=ok rule=javascript:S8784 severity=MEDIUM effort=5min file=test/plugin/duration.test.js line=280 candidates=53 skipped=11 ms=1629
+2026-12-20T20:01:16.987Z seq=50 agent=fixer step=prepare_branch issue=AaKPZmxSd-j9UU8pCF82 status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF82 base=2814a07f52bf reused=false ms=848
+2026-12-20T20:03:44.541Z seq=51 agent=fixer step=run_tirion issue=AaKPZmxSd-j9UU8pCF82 status=ok attempt=2 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> change ready" ms=147548
+2026-12-20T20:04:11.533Z seq=52 agent=fixer step=run_tests issue=AaKPZmxSd-j9UU8pCF82 status=ok exit=0 message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> tests passed" ms=26987
+2026-12-20T20:04:14.227Z seq=53 agent=fixer step=commit_fix issue=AaKPZmxSd-j9UU8pCF82 status=ok sha=4cc08c86b91d message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> tests passed -> committed" ms=2688
+2026-12-20T20:04:16.725Z seq=54 agent=gatekeeper step=push_branch issue=AaKPZmxSd-j9UU8pCF82 status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF82 sha=4cc08c86b91d ms=2484
+2026-12-20T20:04:19.190Z seq=55 agent=gatekeeper step=open_pr issue=AaKPZmxSd-j9UU8pCF82 status=ok pr=5 url=https://github.com/Nikil-Srinivasan/dayjs/pull/5 reused=false ms=2454
+2026-12-20T20:04:52.627Z seq=56 agent=gatekeeper step=wait_for_gate issue=AaKPZmxSd-j9UU8pCF82 status=ok pr=5 gate=OK polls=3 ms=33430
+2026-12-20T20:04:58.257Z seq=57 agent=gatekeeper step=merge_pr issue=AaKPZmxSd-j9UU8pCF82 status=ok pr=5 sha=8cb1c64cc22a ms=5621
+2026-12-20T20:05:48.510Z seq=58 agent=gatekeeper step=confirm_on_main issue=AaKPZmxSd-j9UU8pCF82 status=ok issue_status=fixed polls=4 ms=50246
+2026-12-20T20:05:48.524Z seq=59 agent=gatekeeper step=record_outcome issue=AaKPZmxSd-j9UU8pCF82 status=ok outcome=merged pr=5 spent_usd=0 ms=3
+2026-12-20T20:05:48.542Z seq=60 event=wait until=2026-12-20T21:01:14.487Z
+2026-12-20T21:01:15.638Z seq=61 agent=scout step=pick_issue issue=AaKPZmxSd-j9UU8pCF8N status=ok rule=javascript:S8784 severity=MEDIUM effort=5min file=test/plugin/duration.test.js line=162 candidates=49 skipped=11 ms=1137
+2026-12-20T21:01:16.927Z seq=62 agent=fixer step=prepare_branch issue=AaKPZmxSd-j9UU8pCF8N status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF8N base=8cb1c64cc22a reused=false ms=1281
+2026-12-20T21:16:17.777Z seq=63 agent=fixer step=run_tirion issue=AaKPZmxSd-j9UU8pCF8N status=failed attempt=1 exit=143 class=cancelled cost_usd=2 reason="Tirion ran out of time" message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> Tirion ran out of time -> discarded" ms=900845
+2026-12-20T21:16:17.783Z seq=64 agent=gatekeeper step=record_outcome issue=AaKPZmxSd-j9UU8pCF8N status=ok outcome=failed reason="Tirion ran out of time" spent_usd=2 ms=1
+2026-12-20T21:16:17.799Z seq=65 event=wait until=2026-12-20T22:01:14.489Z
+2026-12-20T22:01:16.228Z seq=66 agent=scout step=pick_issue issue=AaKPZmxSd-j9UU8pCF8O status=ok rule=javascript:S8784 severity=MEDIUM effort=5min file=test/plugin/duration.test.js line=163 candidates=48 skipped=12 ms=1727
+2026-12-20T22:01:17.131Z seq=67 agent=fixer step=prepare_branch issue=AaKPZmxSd-j9UU8pCF8O status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF8O base=8cb1c64cc22a reused=false ms=896
+2026-12-20T22:04:36.687Z seq=68 agent=fixer step=run_tirion issue=AaKPZmxSd-j9UU8pCF8O status=ok attempt=1 exit=0 class=success cost_usd=0 files=1 message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> change ready" ms=199550
+2026-12-20T22:05:02.229Z seq=69 agent=fixer step=run_tests issue=AaKPZmxSd-j9UU8pCF8O status=ok exit=0 message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> tests passed" ms=25537
+2026-12-20T22:05:04.926Z seq=70 agent=fixer step=commit_fix issue=AaKPZmxSd-j9UU8pCF8O status=ok sha=67d30686b8fe message="Fixer handed javascript:S8784 in test/plugin/duration.test.js to Tirion -> tests passed -> committed" ms=2692
+2026-12-20T22:05:07.322Z seq=71 agent=gatekeeper step=push_branch issue=AaKPZmxSd-j9UU8pCF8O status=ok branch=nightcrew/AaKPZmxSd-j9UU8pCF8O sha=67d30686b8fe ms=2387
+2026-12-20T22:05:09.540Z seq=72 agent=gatekeeper step=open_pr issue=AaKPZmxSd-j9UU8pCF8O status=ok pr=6 url=https://github.com/Nikil-Srinivasan/dayjs/pull/6 reused=false ms=2209
+2026-12-20T22:05:57.762Z seq=73 agent=gatekeeper step=wait_for_gate issue=AaKPZmxSd-j9UU8pCF8O status=ok pr=6 gate=OK polls=4 ms=48212
+2026-12-20T22:06:03.822Z seq=74 agent=gatekeeper step=merge_pr issue=AaKPZmxSd-j9UU8pCF8O status=ok pr=6 sha=ff702d3d1278 ms=6052
+2026-12-20T22:06:53.264Z seq=75 agent=gatekeeper step=confirm_on_main issue=AaKPZmxSd-j9UU8pCF8O status=ok issue_status=fixed polls=4 ms=49434
+2026-12-20T22:06:53.274Z seq=76 agent=gatekeeper step=record_outcome issue=AaKPZmxSd-j9UU8pCF8O status=ok outcome=merged pr=6 spent_usd=2 ms=2
+2026-12-20T22:06:53.295Z seq=77 event=stop reason="max fixes"
+2026-12-20T22:06:54.555Z seq=78 agent=gatekeeper step=check_main_gate status=ok main_gate=OK main_sha=ff702d3d1278 ms=1248
+2026-12-20T22:06:54.568Z seq=79 agent=reporter step=write_report status=ok path=reports/morning-2026-12-20.md ms=6
+2026-12-20T22:06:54.575Z seq=80 agent=reporter step=post_report status=skipped ms=1
+2026-12-20T22:06:54.591Z seq=81 event=finish status=finished fixes=8 spent_usd=2
