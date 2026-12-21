@@ -1,0 +1,38 @@
+✔ killed during pick_issue: only that step runs again (780.783709ms)
+✔ killed during prepare_branch: only that step runs again (741.614125ms)
+✔ killed during run_tirion: only that step runs again (693.590416ms)
+✔ killed during run_tests: only that step runs again (638.653917ms)
+✔ killed during commit_fix: only that step runs again (681.842542ms)
+✔ killed during push_branch: only that step runs again (713.98025ms)
+✔ killed during open_pr: only that step runs again (677.8175ms)
+✔ killed during wait_for_gate: only that step runs again (692.582625ms)
+✔ killed during merge_pr: only that step runs again (670.013041ms)
+✔ killed during confirm_on_main: only that step runs again (713.398542ms)
+✔ killed during record_outcome: only that step runs again (647.267083ms)
+✔ killed during close_pr: only that step runs again (683.181625ms)
+✔ killed during check_main_gate: only that step runs again (654.528667ms)
+✔ killed during write_report: only that step runs again (654.418ms)
+✔ killed during post_report: only that step runs again (656.930792ms)
+✔ a night can be killed more than once (1606.015625ms)
+✔ a log line lost in the crash is restored (634.170917ms)
+✔ a STOP file keeps an unfinished fix waiting, untouched (557.589875ms)
+✔ STOP during pick_issue: that step finishes, the report is written, and the next run continues (171.4635ms)
+✔ STOP during prepare_branch: that step finishes, the report is written, and the next run continues (177.492583ms)
+✔ STOP during run_tirion: that step finishes, the report is written, and the next run continues (184.432ms)
+✔ STOP during run_tests: that step finishes, the report is written, and the next run continues (179.963375ms)
+✔ STOP during commit_fix: that step finishes, the report is written, and the next run continues (180.816583ms)
+✔ STOP during push_branch: that step finishes, the report is written, and the next run continues (182.450583ms)
+✔ STOP during open_pr: that step finishes, the report is written, and the next run continues (189.984333ms)
+✔ STOP during wait_for_gate: that step finishes, the report is written, and the next run continues (195.28975ms)
+✔ STOP during merge_pr: that step finishes, the report is written, and the next run continues (199.635458ms)
+✔ STOP during confirm_on_main: that step finishes, the report is written, and the next run continues (191.729291ms)
+✔ STOP during the last step of a fix leaves nothing paused (115.02275ms)
+✔ a fix whose workflow changed is recorded as failed, not run again (708.790958ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 16802.411125

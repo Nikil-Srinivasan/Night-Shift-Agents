@@ -4,7 +4,7 @@ A crew of four Omega agents that fixes SonarQube issues in a real codebase while
 
 Built for the WeMakeDevs Nightshift Hackathon (17–23 Dec 2026): https://www.wemakedevs.org/hackathons/nightshift
 
-> **Status:** the code and its automated tests are complete. A full night against a real target repo has not been run yet.
+> **Status:** the code and its automated tests are complete. On the night of 20 December 2026 the crew ran unattended for 7h 5m against the real target repo and merged 5 fixes.
 
 ## The chore
 
@@ -196,7 +196,7 @@ The log shows where it continued, for example `resumed at step run_tests of issu
   TARGET_TEST_COMMAND="npm ci && TZ=UTC npx jest --coverage=false -t '^(?!.*parses the fall-back overlap)'"
   ```
 
-- **Pull requests opened by the crew:** **TO FILL IN: link**
+- **Pull requests opened by the crew:** [all merged pull requests](https://github.com/Nikil-Srinivasan/dayjs/pulls?q=is%3Apr+is%3Amerged): [PR #1](https://github.com/Nikil-Srinivasan/dayjs/pull/1) from a supervised run, and [#2](https://github.com/Nikil-Srinivasan/dayjs/pull/2) to [#6](https://github.com/Nikil-Srinivasan/dayjs/pull/6) from the night
 - **Planted bugs:** none. The team did not add any bugs on purpose
 
 ## Tools used
@@ -208,7 +208,7 @@ The log shows where it continued, for example `resumed at step run_tests of issu
 | **SonarQube Cloud** | Source of the issues, the quality gate for every fix, and analysis of this repo |
 | **GitHub and GitHub Actions** | Pull requests and CI |
 | **Node.js, ESLint** | Runtime, test runner and linting |
-| **Other AI tools** | None |
+| **Claude Code** | Planning and drafting the team's social media posts, and editing this README |
 
 ## Development
 
@@ -222,7 +222,18 @@ CI runs lint and tests with coverage on every pull request and on `main`. SonarQ
 
 ## Results
 
-No real night has been run yet. **TO FILL IN afterwards: hours, issues fixed, pull requests, and the demo video link.**
+A supervised run on 20 December 2026 fixed one issue in about 3 minutes, at an estimated cost of $0.17: [PR #1](https://github.com/Nikil-Srinivasan/dayjs/pull/1), [report](reports/morning-2026-12-20.md), [log](runs/night-shift-2026-12-20.log).
+
+**The night.** Started at 20:31 IST on 20 December 2026 with a free local model (gpt-oss-20b through `local-model.toml`), up to 8 fixes one hour apart. It ran unattended until 03:36 IST, 7h 5m, and stopped after 8 fixes as planned:
+
+- 8 issues tried, 5 fixed and merged: [PR #2](https://github.com/Nikil-Srinivasan/dayjs/pull/2), [#3](https://github.com/Nikil-Srinivasan/dayjs/pull/3), [#4](https://github.com/Nikil-Srinivasan/dayjs/pull/4), [#5](https://github.com/Nikil-Srinivasan/dayjs/pull/5), [#6](https://github.com/Nikil-Srinivasan/dayjs/pull/6). Each passed the tests and the SonarQube quality gate, and SonarQube shows the issue as fixed on main
+- 3 given up, with nothing pushed: the model sent a reply its server could not read, a fix failed the tests, and a fix ran out of time
+- The SonarQube quality gate on main still passes
+- The model cost $0. The report's $2.17 estimate is the afternoon's $0.17 plus the full $2 budget counted for the fix that timed out, because Tirion could not report its cost
+
+The night and the afternoon run share one [log](runs/night-shift-2026-12-20.log) (the night starts at line 19) and one [morning report](reports/morning-2026-12-20.md).
+
+**Demo video:** built from this log, the report, the pull requests and the resume test by `node docs/demo/video/build.mjs`. Link: to be added after upload.
 
 ## Team
 

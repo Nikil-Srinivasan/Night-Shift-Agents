@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "9f3fcde7aa5f1b2bcb1ae70526fca5e13c5de883",
+    "filename": "src/plugin/timezone/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/01639834cb43d64f5f9eff83b855da02a7b36528/src%2Fplugin%2Ftimezone%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/01639834cb43d64f5f9eff83b855da02a7b36528/src%2Fplugin%2Ftimezone%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2Ftimezone%2Findex.js?ref=01639834cb43d64f5f9eff83b855da02a7b36528",
+    "patch": "@@ -50,7 +50,7 @@ export default (o, c, d) => {\n       const pos = typeToPos[type]\n \n       if (pos >= 0) {\n-        filled[pos] = parseInt(value, 10)\n+        filled[pos] = Number.parseInt(value, 10)\n       }\n     }\n     const hour = filled[3]"
+  }
+]
