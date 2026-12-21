@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
 import { assertSafeGit, assertSafeGithub, stopReason } from "../src/core/safety.js";
+import { createHandoffs } from "../src/core/handoff.js";
 import { fixWorkflow, reportWorkflow } from "../src/core/workflow.js";
 import { runNight } from "../src/index.js";
 import { runCommand, runSupervised } from "../src/tools/command.js";
@@ -193,11 +194,12 @@ test("nothing a step starts can wait for a person", async (t) => {
 });
 
 test("no workflow has a step that waits for approval or input, and no source file reads the terminal", () => {
-  const steps = Object.values(CREW).flat();
-  for (const build of [fixWorkflow, reportWorkflow]) {
+  // The agents' own workflows are checked too, wherever they are nested.
+  const kindsIn = ({ nodes }) => nodes.flatMap((node) => (node.kind === "workflow" ? kindsIn(node.config.workflow) : [node.kind]));
+  const handoffs = createHandoffs({});
+  for (const build of [(dryRun) => fixWorkflow(CREW, handoffs, { dryRun }), (dryRun) => reportWorkflow(Object.values(CREW).flat(), { dryRun })]) {
     for (const dryRun of [true, false]) {
-      const kinds = new Set(build(steps, { dryRun }).nodes.map(({ kind }) => kind));
-      assert.deepEqual([...kinds].sort(), ["input", "output", "tool"]);
+      assert.deepEqual([...new Set(kindsIn(build(dryRun)))].sort(), ["input", "output", "tool"]);
     }
   }
   const src = join(import.meta.dirname, "..", "src");

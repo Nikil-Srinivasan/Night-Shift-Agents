@@ -27,6 +27,11 @@ const scenarios = {
   nothing: () => {},
   // A different change for each issue.
   marks: () => appendFileSync("cart.js", `// ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}\n`),
+  // As `marks`, then still busy for 2 seconds, long enough to pull the plug in the middle of the run.
+  "marks-slowly": () => {
+    scenarios.marks();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  },
   breaks: () => writeFileSync("cart.js", "broken\n"),
   suppresses: () => writeFileSync("cart.js", `${readFileSync("cart.js", "utf8")}// NOSONAR\n`),
   "edits-ci": () => {

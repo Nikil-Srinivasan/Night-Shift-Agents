@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createScoutSteps, formatPicks } from "../src/agents/scout.js";
-import { sonarIssue } from "./helpers.js";
+import { openMemory, rememberTry } from "../src/core/memory.js";
+import { sonarIssue, tempDir } from "./helpers.js";
 
-function pick(issues, { attempted = {}, dryRun = false } = {}) {
-  const [step] = createScoutSteps({ sonar: { searchOpenIssues: async () => issues }, state: { attempted }, dryRun });
+function pick(issues, { attempted = {}, dryRun = false, memory } = {}) {
+  const [step] = createScoutSteps({ sonar: { searchOpenIssues: async () => issues }, state: { attempted }, dryRun, memory });
   return step.execute({});
 }
 
@@ -95,4 +96,39 @@ test("listed issues take one line each, even with a hostile message", async () =
     String.raw`1. MEDIUM javascript:S1481 src/a.js:3 effort=5min A "one\n\u001b[2Jtwo"`,
     '2. MEDIUM javascript:S1481 src/a.js effort=unknown B "Remove it."',
   ]);
+});
+
+test("an issue that failed with feedback gets one more try, carrying that feedback", async () => {
+  const feedback = "The project's tests failed (exit 1).";
+  const once = { A: { outcome: "failed", tries: 1, feedback } };
+  const picked = await pick([sonarIssue("A")], { attempted: once });
+  assert.equal(picked.issueKey, "A");
+  assert.equal(picked.retryFeedback, feedback);
+  assert.equal(picked.log.retry, true);
+
+  const none = { status: "none", log: { candidates: 0, skipped: 1 } };
+  const without = { A: { outcome: "failed", tries: 1, feedback: null } };
+  const twice = { A: { outcome: "closed", tries: 2, feedback } };
+  const old = { A: { outcome: "failed" } }; // Recorded before retries existed.
+  for (const attempted of [without, twice, old]) assert.deepEqual(await pick([sonarIssue("A")], { attempted }), none);
+});
+
+test("the pick carries what the crew remembers of the issue's earlier tries, which do not change the pick", async (t) => {
+  const memory = openMemory(tempDir(t));
+  const fix = { rule: "javascript:S1481", file: "src/a.js" };
+  const tried = { nightId: "2026-12-20", issueKey: "A", tries: 1, outcome: "failed", reason: "tests failed (exit 1)", lastStep: "run_tests", fix };
+  await rememberTry(memory, tried);
+  await rememberTry(memory, { ...tried, issueKey: "B", outcome: "merged", reason: null });
+
+  const feedback = "The project's tests failed (exit 1).";
+  const picked = await pick([sonarIssue("A")], { attempted: { A: { outcome: "failed", tries: 1, feedback } }, memory });
+  assert.equal(picked.issueKey, "A");
+  assert.equal(picked.log.remembered_tries, 1);
+  assert.deepEqual(picked.pastTries, [{ nightId: "2026-12-20", tries: 1, outcome: "failed", reason: "tests failed (exit 1)", lastStep: "run_tests" }]);
+
+  // What may be picked is still decided by the tries recorded in the state alone.
+  assert.equal((await pick([sonarIssue("A")], { attempted: { A: { outcome: "merged" } }, memory })).status, "none");
+  const fresh = await pick([sonarIssue("C")], { memory });
+  assert.equal(fresh.pastTries, undefined);
+  assert.equal(fresh.log.remembered_tries, undefined);
 });

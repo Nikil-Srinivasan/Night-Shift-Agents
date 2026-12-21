@@ -89,5 +89,22 @@ export function createSonarClient({ token, org, projectKey, region }, { sleep } 
     return issues[0]?.issueStatus ?? null;
   }
 
-  return { get, searchOpenIssues, pullRequestGate, mainCommit, mainGate, issueStatus };
+  /** The open issues SonarQube found in a pull request's new code: what made its gate fail, for the next try. */
+  async function pullRequestIssues(prNumber, limit = 10) {
+    const { issues } = await get("issues/search", {
+      componentKeys: projectKey,
+      organization: org,
+      pullRequest: prNumber,
+      issueStatuses: "OPEN",
+      ps: limit,
+    });
+    return issues.map((issue) => ({
+      rule: issue.rule,
+      message: issue.message,
+      file: issue.component.replace(`${projectKey}:`, ""),
+      line: issue.textRange?.startLine ?? null,
+    }));
+  }
+
+  return { get, searchOpenIssues, pullRequestGate, pullRequestIssues, mainCommit, mainGate, issueStatus };
 }

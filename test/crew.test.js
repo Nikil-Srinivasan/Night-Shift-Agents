@@ -63,20 +63,29 @@ test("the whole crew finishes a night in which it is killed three times, and doe
   assert.equal(state.stopReason, "no issues left");
   const outcomes = Object.entries(state.attempted).map(([key, { outcome, issueStatus }]) => [key, outcome, issueStatus]);
   assert.deepEqual(outcomes, [["A", "merged", "fixed"], ["B", "closed", null], ["C", "merged", "fixed"]]);
-  assert.equal(state.totals.spentUsd, 0.75);
+  // B's gate failed, so it got exactly one more try, with SonarQube's verdict in Tirion's prompt.
+  assert.equal(state.attempted.B.tries, 2);
+  assert.equal(state.totals.spentUsd, 1);
 
-  assert.equal(readFileSync(calls, "utf8").trim().split("\n").length, 3, "Tirion is paid once per issue");
+  const tirionCalls = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(tirionCalls.length, 4, "Tirion is paid once per try");
+  const prompts = tirionCalls.map(({ args }) => args[args.indexOf("--prompt") + 1]);
+  const retries = prompts.filter((prompt) => prompt.includes("An earlier fix of this issue was rejected"));
+  assert.equal(retries.length, 1);
+  assert.match(retries[0], /SonarQube quality gate ERROR/);
+  assert.match(retries[0], /javascript:S1854 at cart\.js:2: Remove this useless assignment\./);
   const count = (route) => services.writes.filter((write) => write === route).length;
-  assert.equal(count("POST /pulls"), 3);
+  assert.equal(count("POST /pulls"), 4);
   assert.equal(count("PUT /pulls/N/merge"), 2);
-  assert.equal(count("POST /issues/N/comments"), 1);
+  assert.equal(count("POST /issues/N/comments"), 2);
   assert.equal(gitIn(remote, "show", "trunk:cart.js"), "export const total = 1;\n// A\n// C");
   assert.equal(gitIn(remote, "rev-list", "--count", "trunk"), "3");
   assert.equal(gitIn(remote, "branch", "--format=%(refname:short)"), "trunk");
 
-  const [name] = readdirSync(join(root, "reports"));
+  const name = readdirSync(join(root, "reports")).find((file) => file.endsWith(".md"));
   const report = readFileSync(join(root, "reports", name), "utf8");
   assert.match(report, /## Fixed and merged \(2\)/);
   assert.match(report, /## Tried and gave up \(1\)/);
+  assert.match(report, /## Retried with feedback \(1\)/);
   assert.match(report, /## Restarts \(3\)/);
 });

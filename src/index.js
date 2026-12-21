@@ -7,19 +7,21 @@ import { createGatekeeperSteps } from "./agents/gatekeeper.js";
 import { createReporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { loadConfig } from "./config.js";
+import { createHandoffs } from "./core/handoff.js";
 import { createLogger, logFile, repairLog } from "./core/log.js";
+import { openMemory } from "./core/memory.js";
 import { checkSetup } from "./core/preflight.js";
 import { stopReason, stopRequested } from "./core/safety.js";
-import { createState, describeResume, loadState, saveState, takeLock } from "./core/state.js";
-import { createRunner, fixWorkflow, reportWorkflow } from "./core/workflow.js";
+import { createState, describeResume, loadState, pendingStep, saveState, takeLock } from "./core/state.js";
+import { createRunner, crewStepIds, fixWorkflow, handoffSteps, reportWorkflow } from "./core/workflow.js";
 import { createSonarClient } from "./tools/sonar.js";
 
 const WAIT_POLL_MS = 5000; // How soon a wait between fixes notices the STOP file.
 
-export const createCrew = ({ config, state, save, root, dryRun }) => ({
-  scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun }),
+export const createCrew = ({ config, state, save, root, dryRun, memory }) => ({
+  scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun, memory }),
   fixer: createFixerSteps({ config, state, save, root }),
-  gatekeeper: createGatekeeperSteps({ config, state, root, dryRun }),
+  gatekeeper: createGatekeeperSteps({ config, state, root, dryRun, memory }),
   reporter: createReporterSteps({ config, state, root, dryRun }),
 });
 
@@ -58,7 +60,8 @@ function openState({ nightPath, stopPath, logPathOf, dryRun, limits, startedAt }
 /** Why the night ends after this run of the fix workflow, or null when it goes on. */
 function stopReasonAfter(run, state) {
   if (state.paused) return "STOP file";
-  const picked = run.steps.find((step) => step.nodeId === "pick_issue")?.output?.content?.status;
+  // Scout's workflow returns its handoff, which carries what `pick_issue` found.
+  const picked = run.steps.find((step) => step.nodeId === "scout")?.output?.status;
   if (run.status !== "succeeded" || picked === "ok") return null;
   return { none: "no issues left", listed: "dry run" }[picked] ?? `pick_issue ${picked}`;
 }
@@ -67,6 +70,13 @@ function stopReasonAfter(run, state) {
 function finalStatus(report, state) {
   if (state.paused) return "paused";
   return report.status === "succeeded" ? "finished" : "failed";
+}
+
+/** The step that failed, looked for inside the agents' workflows too, where the crew's steps run. */
+function failedStep(steps = []) {
+  const failed = steps.find((step) => step.status === "failed");
+  if (!failed?.childRuns) return failed;
+  return failedStep(failed.childRuns.flatMap((child) => child.steps ?? [])) ?? failed;
 }
 
 /**
@@ -102,16 +112,24 @@ async function runLockedNight({
   const log = (fields) => print(writeLine(fields));
 
   const save = () => saveState(statePath, state);
-  const crewOptions = { config, state, save, root, dryRun };
+  const memory = openMemory(root);
+  const crewOptions = { config, state, save, root, dryRun, memory };
   const crew = typeof givenCrew === "function" ? givenCrew(crewOptions) : (givenCrew ?? createCrew(crewOptions));
   const steps = Object.values(crew).flat();
   const agentOf = new Map(Object.entries(crew).flatMap(([agent, owned]) => owned.map((step) => [step.name, agent])));
+  const handoffs = createHandoffs(state);
+
+  // STOP pauses the fix before its next crew step, wherever that step is: Omega reads the breakpoints at
+  // every checkpoint, in the agents' workflows too, and stops there in a state it can resume.
+  let pausing = false;
+  const pauseBefore = crewStepIds({ dryRun });
+  const breakpoints = () => (pausing ? { before: pauseBefore } : {});
 
   // A step's result, its checkpoint and its log line are stored in one save. Either the step is
-  // finished and logged, or it runs again after a crash.
+  // finished and logged, or it runs again after a crash. The steps inside the agents' workflows are
+  // saved by the fix workflow's own checkpoints, which Omega emits after each of them.
   let finishedStep = null;
-  let drain = null; // Aborting it makes Omega stop after the current step, in a state it can resume.
-  const runner = createRunner(steps, (event) => {
+  const onEvent = (event) => {
     if (event.kind === "workflow.step.finished" && event.step.kind === "tool") {
       finishedStep = event.step;
     } else if (event.kind === "workflow.checkpointed" && event.checkpoint.phase !== "failed") {
@@ -119,9 +137,16 @@ async function runLockedNight({
       state.checkpoint = event.checkpoint;
       if (!finishedStep) return saveState(statePath, state);
       const { nodeId, output, startedAt, endedAt } = finishedStep;
+      finishedStep = null;
+      if (!agentOf.has(nodeId)) {
+        // A handoff step. The receiving one says who handed what to whom.
+        const { from, to, issue } = output.content;
+        if (nodeId === "receive") log({ event: "handoff", from, to, issue });
+        else saveState(statePath, state);
+        return;
+      }
       // `log` holds the step's extra log fields, and `picks` is what a dry run lists.
       const { status, log: details, picks, ...result } = output.content;
-      finishedStep = null;
       state.current = { ...state.current, ...result, lastStep: nodeId };
       if (nodeId === "pick_issue" && status === "ok") state.totals.fixesStarted += 1;
       log({
@@ -133,15 +158,16 @@ async function runLockedNight({
         ms: Date.parse(endedAt) - Date.parse(startedAt),
       });
       if (picks) print([`Next ${picks.length} to pick:`, ...formatPicks(picks)].join("\n"));
-      const stepsLeft = !event.checkpoint.nextNodeIds.includes("final");
-      if (stepsLeft && state.current.issueKey && stopRequested(stopPath)) drain.abort();
+      // After the fix's last step no crew step follows, so the run ends instead of pausing.
+      if (state.current.issueKey && stopRequested(stopPath)) pausing = true;
     }
-  });
+  };
+  const runner = createRunner([...steps, ...handoffSteps(handoffs)], onEvent, { memory, breakpoints });
 
   const resumeWorkflow = async (workflow) => {
     const { checkpoint, current } = state;
     try {
-      return await runner.resume(workflow, { input: checkpoint.state.input, drain: drain.signal }, { checkpoint });
+      return await runner.resume(workflow, { input: checkpoint.state.input }, { checkpoint });
     } catch (error) {
       // Omega refuses a checkpoint that does not fit the workflow, before any step runs.
       if (current?.issueKey) {
@@ -159,22 +185,20 @@ async function runLockedNight({
 
   // Clears the finished run in memory only: the caller saves that together with what comes next.
   const runWorkflow = async (workflow) => {
-    drain = new AbortController();
-    const run = state.checkpoint
-      ? await resumeWorkflow(workflow)
-      : await runner.run(workflow, { input: { nightId: state.nightId }, drain: drain.signal });
+    pausing = false;
+    const run = state.checkpoint ? await resumeWorkflow(workflow) : await runner.run(workflow, { input: { nightId: state.nightId } });
     const { current, checkpoint } = state;
     const issue = current?.issueKey;
     finishedStep = null;
     state.current = null;
     state.checkpoint = null;
-    if (run.status === "waiting" && drain.signal.aborted) {
+    if (run.status === "waiting" && pausing) {
       state.paused = { current, checkpoint };
       return run;
     }
     state.faultsInARow = run.status === "succeeded" ? 0 : state.faultsInARow + 1;
     if (run.status !== "succeeded") {
-      const failed = run.steps.find((step) => step.status === "failed");
+      const failed = failedStep(run.steps);
       const error = failed?.error ?? run.output?.error ?? run.status;
       log({ event: "fault", workflow: workflow.id, step: failed?.nodeId, issue, error });
     }
@@ -203,7 +227,7 @@ async function runLockedNight({
   if (state.log.seq === 0) log({ event: "start", night: state.nightId, dry_run: dryRun });
   else log({ event: "resume", message: describeResume(state) });
 
-  const workflow = fixWorkflow(steps, { dryRun });
+  const workflow = fixWorkflow(crew, handoffs, { dryRun });
   while (!state.stopReason) {
     // An unfinished fix is completed even if a limit has been reached since. Only STOP pauses it.
     let reason = null;
@@ -215,7 +239,7 @@ async function runLockedNight({
     if (reason) {
       state.stopReason = reason;
       const { current, checkpoint } = state.paused ?? {};
-      log({ event: "stop", reason, issue: current?.issueKey, paused_before: checkpoint?.nextNodeIds[0] });
+      log({ event: "stop", reason, issue: current?.issueKey, paused_before: checkpoint && pendingStep(checkpoint) });
     } else {
       saveState(statePath, state);
     }

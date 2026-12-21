@@ -48,17 +48,21 @@ export function mockFetch(t, answer) {
   return requests;
 }
 
-/** The real crew's steps, each answering "ok" unless `results` gives a status or a function. */
+/**
+ * The real crew's steps, each answering "ok" unless `results` gives a status or a function. An "ok"
+ * pick names issue KEY, as Scout's handoff to the Fixer must name one.
+ */
 export function fakeCrew(results = {}) {
   return Object.fromEntries(
     Object.entries(CREW).map(([agent, steps]) => [
       agent,
       steps.map(({ name, description }) => {
         const result = results[name] ?? "ok";
+        const picked = name === "pick_issue" && result === "ok" ? { issueKey: "KEY" } : {};
         return defineStep({
           name,
           description,
-          execute: typeof result === "function" ? result : () => ({ status: result }),
+          execute: typeof result === "function" ? result : () => ({ status: result, ...picked }),
         });
       }),
     ]),

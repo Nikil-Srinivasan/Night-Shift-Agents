@@ -51,6 +51,12 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
       "issues/search": () => {
         const key = query.get("issues");
         if (key) return { issues: [{ key, issueStatus: fixed.has(key) ? "FIXED" : "OPEN" }] };
+        const number = query.get("pullRequest");
+        if (number) {
+          const failing = gateOf(keyOf(pulls[number - 1])) !== "OK";
+          const found = { rule: "javascript:S1854", component: "proj:cart.js", textRange: { startLine: 2 }, message: "Remove this useless assignment." };
+          return { issues: failing ? [found] : [] };
+        }
         const open = issues.filter((issue) => !fixed.has(issue.key));
         return { paging: { total: open.length }, issues: open };
       },

@@ -3,7 +3,8 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
-import { createState, loadState, saveState } from "../src/core/state.js";
+import { openMemory, rememberedTries } from "../src/core/memory.js";
+import { createState, loadState, pendingStep, saveState } from "../src/core/state.js";
 import { createCrew, main, runNight } from "../src/index.js";
 import { fakeCrew, issuesPage, mockFetch, sonarIssue, tempDir } from "./helpers.js";
 
@@ -218,7 +219,7 @@ test("finished steps are on disk before the next step starts", async (t) => {
   const root = tempDir(t);
   let saved;
   const crew = fakeCrew({
-    pick_issue: () => ({ status: saved ? "none" : "ok" }),
+    pick_issue: () => (saved ? { status: "none" } : { status: "ok", issueKey: "KEY" }),
     prepare_branch: () => {
       saved = loadState(join(root, "state", "progress.json"));
       return { status: "failed" };
@@ -226,7 +227,60 @@ test("finished steps are on disk before the next step starts", async (t) => {
   });
   await night(root, { crew });
   assert.equal(saved.current.lastStep, "pick_issue");
-  assert.deepEqual(saved.checkpoint.nextNodeIds, ["prepare_branch"]);
+  assert.equal(pendingStep(saved.checkpoint), "prepare_branch");
+});
+
+test("each handoff between the agents is logged", async (t) => {
+  const lines = [];
+  let picks = 0;
+  const crew = fakeCrew({ pick_issue: () => ((picks += 1) === 1 ? { status: "ok", issueKey: "KEY" } : { status: "none" }) });
+  await night(tempDir(t), { crew, print: (line) => lines.push(line) });
+  const order = lines.map((line) => / (step=\w+|event=handoff from=\w+ to=\w+(?: issue=\w+)?)/.exec(line)?.[1]).filter(Boolean);
+  assert.deepEqual(order.slice(0, 8), [
+    "step=pick_issue",
+    "event=handoff from=scout to=fixer issue=KEY",
+    "step=prepare_branch",
+    "step=run_tirion",
+    "step=run_tests",
+    "step=commit_fix",
+    "event=handoff from=fixer to=gatekeeper issue=KEY",
+    "step=push_branch",
+  ]);
+  const ending = order.slice(order.lastIndexOf("step=pick_issue"));
+  assert.deepEqual(ending.slice(0, 3), ["step=pick_issue", "event=handoff from=scout to=gatekeeper", "step=record_outcome"]);
+});
+
+test("what a try did is remembered, and Scout hands it on when it picks the issue again", async (t) => {
+  const root = rootWithSonar(t);
+  mockFetch(t, () => issuesPage([sonarIssue("A")]));
+  const feedback = "The project's tests failed (exit 1). The end of their output:\nboom";
+  const handed = [];
+  // The real Scout and the real record_outcome, around a Fixer whose tests always fail.
+  const crew = (options) => {
+    const real = createCrew(options);
+    const fake = fakeCrew({
+      prepare_branch: () => {
+        handed.push(options.state.current.pastTries ?? []);
+        return { status: "ok", branch: "nightcrew/A" };
+      },
+      run_tests: () => ({ status: "failed", reason: "tests failed (exit 1)", feedback }),
+    });
+    const record = real.gatekeeper.find(({ name }) => name === "record_outcome");
+    return { ...fake, scout: real.scout, gatekeeper: fake.gatekeeper.map((step) => (step.name === record.name ? record : step)) };
+  };
+  const lines = [];
+  const state = await night(root, { crew, print: (line) => lines.push(line) });
+  assert.equal(state.attempted.A.tries, 2);
+  assert.deepEqual(handed, [[], [{ nightId: state.nightId, tries: 1, outcome: "failed", reason: "tests failed (exit 1)", lastStep: "run_tests" }]]);
+  assert.match(lines.join("\n"), /step=pick_issue issue=A status=ok .*retry=true remembered_tries=1 /);
+  const tries = await rememberedTries(openMemory(root), "A");
+  assert.deepEqual(
+    tries.map(({ tries: count, outcome }) => [count, outcome]),
+    [
+      [1, "failed"],
+      [2, "failed"],
+    ],
+  );
 });
 
 test("tried issues carry over to the next night", async (t) => {

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { rememberTry } from "../core/memory.js";
 import { defineStep } from "../core/step.js";
 import { clonePath } from "../tools/git.js";
 import { createGithubClient } from "../tools/github.js";
@@ -45,12 +46,13 @@ function pullText({ issueKey, rule, severity, file, startLine, message, files = 
   };
 }
 
-/** `state.current` is the fix in progress. `sleep` and `now` are replaced in tests. */
+/** `state.current` is the fix in progress, and `memory` remembers each try. `sleep` and `now` are replaced in tests. */
 export function createGatekeeperSteps({
   config,
   state,
   root,
   dryRun = false,
+  memory = null,
   sonar = createSonarClient(config.sonar),
   github = createGithubClient({
     token: config.githubToken,
@@ -123,7 +125,23 @@ export function createGatekeeperSteps({
     const log = { pr: prNumber, gate, failed_conditions: failed || null, polls };
     if (gate === "OK") return { status: "ok", gate, failedConditions: [], log };
     const reason = gateFailure({ gate, failed, problem, pushedSha });
-    return { status: "failed", gate, failedConditions, reason, log: { ...log, reason } };
+    // A timeout says nothing about the change, so only a real verdict goes back to Tirion.
+    const feedback = gate === "TIMEOUT" ? null : await gateFeedback(prNumber, reason);
+    const issues = feedback ? { new_issues: feedback.newIssues } : {};
+    return { status: "failed", gate, failedConditions, reason, feedback: feedback?.text ?? null, log: { ...log, ...issues, reason } };
+  }
+
+  /** What SonarQube said about the change, for Tirion's next try. Without the issue list, the verdict alone. */
+  async function gateFeedback(prNumber, reason) {
+    let found = [];
+    try {
+      found = await sonar.pullRequestIssues(prNumber);
+    } catch {
+      // The verdict is still worth passing on.
+    }
+    const lines = found.map(({ rule, message, file, line }) => `- ${rule} at ${file}${line ? `:${line}` : ""}: ${oneLine(message)}`);
+    const text = [`SonarQube ${reason}.`, ...(lines.length > 0 ? ["New issues it found in the change:", ...lines] : [])];
+    return { text: text.join("\n"), newIssues: found.length };
   }
 
   /** Returns `{ mergeSha }` once merged, or `{ reason }` when GitHub will not merge it. */
@@ -184,18 +202,33 @@ export function createGatekeeperSteps({
     return { status: "ok", issueStatus, log: { issue_status: issueStatus, polls } };
   }
 
+  /** What the try did and why it ended so, for Scout's next pick of the issue. Losing it loses no outcome. */
+  async function remember(entry) {
+    if (!memory) return {};
+    try {
+      const { issueKey, lastStep } = state.current;
+      await rememberTry(memory, { ...entry, issueKey, lastStep, fix: state.current });
+      return {};
+    } catch (error) {
+      return { memory_error: error.message };
+    }
+  }
+
   /** Records how the fix ended, so Scout does not pick the issue again and the Reporter can list it. */
-  function recordOutcome() {
-    const { issueKey, outcome = "failed", reason = null, prNumber = null, ...fix } = state.current ?? {};
+  async function recordOutcome() {
+    const { issueKey, outcome = "failed", reason = null, prNumber = null, feedback = null, ...fix } = state.current ?? {};
     if (!issueKey) return { status: "none" };
-    const entry = { nightId: state.nightId, outcome, reason, prNumber };
+    // Feedback from the tests or the gate lets Scout give the issue one more try, with that feedback.
+    const tries = (state.attempted[issueKey]?.tries ?? 0) + 1;
+    const entry = { nightId: state.nightId, outcome, reason, prNumber, tries, feedback: outcome === "merged" ? null : feedback };
     if (prNumber) {
       const { prUrl, gate, failedConditions, mergeSha = null, issueStatus = null } = fix;
       Object.assign(entry, { prUrl, gate, failedConditions, mergeSha, issueStatus });
     }
+    const remembered = await remember(entry);
     state.attempted[issueKey] = entry;
     state.totals[outcome] += 1;
-    return { status: "ok", log: { outcome, reason, pr: prNumber, spent_usd: state.totals.spentUsd } };
+    return { status: "ok", log: { outcome, reason, pr: prNumber, spent_usd: state.totals.spentUsd, ...remembered } };
   }
 
   /** Logs the gate of the main branch for the report. A failure is logged too: the report must still be written. */

@@ -8,3 +8,6 @@ workdir/
 runs/dry-run-*
 reports/dry-run-*
 STOP
+
+# macOS folder settings
+.DS_Store

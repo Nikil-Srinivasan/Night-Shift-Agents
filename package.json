@@ -11,6 +11,7 @@
   },
   "scripts": {
     "night": "node src/index.js",
+    "demo:plug-pull": "node scripts/demo-plug-pull.js",
     "test": "node --test \"test/**/*.test.js\"",
     "lint": "eslint .",
     "coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-lines=80 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.js\""
