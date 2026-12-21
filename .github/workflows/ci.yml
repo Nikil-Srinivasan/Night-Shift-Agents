@@ -26,30 +26,30 @@ jobs:
       # The repository needs the secret SONAR_TOKEN. The variables SONAR_PROJECT_KEY, SONAR_ORG and SONAR_REGION
       # (us or eu) are optional: without them, sonar-project.properties and the EU region apply. Pull requests
       # from forks get no secrets, so they are not analysed.
-      # - name: Check SonarQube Cloud settings
-      #   if: github.event.pull_request.head.repo.fork != true
-      #   env:
-      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      #     SONAR_REGION: ${{ vars.SONAR_REGION || 'eu' }}
-      #   run: |
-      #     failed=0
-      #     if [ -z "$SONAR_TOKEN" ]; then
-      #       echo "::error::SONAR_TOKEN is not set in the repository's Actions secrets"
-      #       failed=1
-      #     fi
-      #     if [ "$SONAR_REGION" != us ] && [ "$SONAR_REGION" != eu ]; then
-      #       echo "::error::The Actions variable SONAR_REGION must be us or eu"
-      #       failed=1
-      #     fi
-      #     exit "$failed"
-      # - name: SonarQube Cloud scan
-      #   if: github.event.pull_request.head.repo.fork != true
-      #   uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-      #   with:
-      #     # The EU is the scanner's default region.
-      #     args: >
-      #       ${{ vars.SONAR_PROJECT_KEY && format('-Dsonar.projectKey={0}', vars.SONAR_PROJECT_KEY) || '' }}
-      #       ${{ vars.SONAR_ORG && format('-Dsonar.organization={0}', vars.SONAR_ORG) || '' }}
-      #       ${{ vars.SONAR_REGION == 'us' && '-Dsonar.region=us' || '' }}
-      #   env:
-      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Check SonarQube Cloud settings
+        if: github.event.pull_request.head.repo.fork != true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_REGION: ${{ vars.SONAR_REGION || 'eu' }}
+        run: |
+          failed=0
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::SONAR_TOKEN is not set in the repository's Actions secrets"
+            failed=1
+          fi
+          if [ "$SONAR_REGION" != us ] && [ "$SONAR_REGION" != eu ]; then
+            echo "::error::The Actions variable SONAR_REGION must be us or eu"
+            failed=1
+          fi
+          exit "$failed"
+      - name: SonarQube Cloud scan
+        if: github.event.pull_request.head.repo.fork != true
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          # The EU is the scanner's default region.
+          args: >
+            ${{ vars.SONAR_PROJECT_KEY && format('-Dsonar.projectKey={0}', vars.SONAR_PROJECT_KEY) || '' }}
+            ${{ vars.SONAR_ORG && format('-Dsonar.organization={0}', vars.SONAR_ORG) || '' }}
+            ${{ vars.SONAR_REGION == 'us' && '-Dsonar.region=us' || '' }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

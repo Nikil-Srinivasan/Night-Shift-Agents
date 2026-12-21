@@ -15,11 +15,11 @@ All four agents, state, log and resume are built. Facts marked **[checked]** wer
 
 ```text
 src/index.js   lock, load state, preflight, then repeat until a limit is reached:
-  Omega workflow "fix-one-issue"
-    Scout       pick_issue
-    Fixer       prepare_branch > run_tirion > run_tests > commit_fix
-    Gatekeeper  push_branch > open_pr > wait_for_gate > merge_pr > confirm_on_main
-                                                      \ close_pr
+  Omega workflow "fix-one-issue": one subworkflowStep per agent, each running the agent's own workflow
+    Scout       pick_issue > handoff                    --(issue)-->
+    Fixer       receive > prepare_branch > run_tirion > run_tests > commit_fix > handoff   --(fix)-->
+    Gatekeeper  receive > push_branch > open_pr > wait_for_gate > merge_pr > confirm_on_main
+                                                                \ close_pr
     (all paths) record_outcome
   Omega workflow "morning-report"
     Gatekeeper  check_main_gate
@@ -27,7 +27,9 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 ```
 
 - The outer loop is plain JavaScript, with **one workflow run per fix**. This keeps each checkpoint small and well under Omega's default limit of 64 supersteps per run [checked].
-- Each agent file exports its Omega tools. `defineWorkflow` joins them with `toolStep` and `workflowEdge`, and `AgentWorkflowRunner` runs and resumes the graph. All are exported by `@future-agi/omega-core` [checked].
+- Each agent file exports its Omega tools. `defineWorkflow` joins each agent's tools into that agent's own workflow with `toolStep` and `workflowEdge`, and `subworkflowStep` joins the agents' workflows into the fix workflow. `AgentWorkflowRunner` runs and resumes the graph. All are exported by `@future-agi/omega-core` [checked].
+- **Handoffs** (`src/core/handoff.js`). An agent's `handoff` step builds a typed object, which its workflow returns (`outputFrom: "nodes.handoff.content"`). The next agent's workflow starts with it, and its `receive` step takes it as input. Omega checks it against the step's JSON Schema before the step runs, so a malformed handoff fails the run [checked]. Scout -> Fixer carries the issue and its remembered tries. Fixer -> Gatekeeper carries the branch, base, commit, files, test result and reason. When nothing was picked, Scout hands the Gatekeeper nothing and it only runs `record_outcome`. Each received handoff is logged as `event=handoff from=scout to=fixer issue=...`.
+- **Memory** (`src/core/memory.js`). The runtime's memory is a `FileMemoryStore` in `state/memory/crew-memory.json`. `record_outcome` remembers one record per try: what the try did (last step, branch, commit, files, Tirion attempts, PR, gate) and why it ended (outcome, reason, feedback). A repeated `record_outcome` stores the same text, which `deduplicate` keeps once. `pick_issue` reads the picked issue's tries and hands them on. What may be picked is still decided by `attempted` alone.
 - Every step returns `{ status, ... }`. Expected failures, such as failing tests, are statuses that route to `close_pr` or `record_outcome`; they are not exceptions. Only unexpected faults throw.
 - The Omega steps are deterministic and make no model calls. The only model work is inside Tirion (see decision 1).
 
@@ -35,16 +37,16 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 
 | Agent | Does | Never does |
 |---|---|---|
-| **Scout** | Reads open issues, drops those already tried or in files the Fixer may not change (section 8), picks the next one | Writes anything to SonarQube |
+| **Scout** | Reads open issues, drops those already tried (except one retry of a fix the tests or the gate rejected, with their feedback) or in files the Fixer may not change (section 8), picks the next one | Writes anything to SonarQube |
 | **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
 | **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
-| **Reporter** | Writes `reports/morning-<nightId>.md` from the night's log, and optionally posts it to Discord | Calls a model, looks anything up, or fills in missing facts |
+| **Reporter** | Writes `reports/morning-<nightId>.md` and `.html` from the night's log, and optionally posts a digest to Discord | Calls a model, looks anything up, or fills in missing facts |
 
 **Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. An effort of `0min` means SonarQube has no estimate, so it sorts last within its severity. The field names `impacts`, `effort` and `textRange` match a real response [checked].
 
-**Reporter's rule.** Every fact comes from the log and ends with its line numbers there, such as `[8, 12]`; state only says which night it is. A missing value prints as `not recorded`. The report gives hours worked (without the gaps before restarts), stop reason, spend, the gate on main, issues merged, issues given up with the reason, restarts, and what needs a human. Runs started on the same date share one log and one report.
+**Reporter's rule.** Every fact comes from the log and ends with its line numbers there, such as `[8, 12]`; state only says which night it is. A missing value prints as `not recorded`. The report starts with a three-line handover (what got done, what went wrong and why, what needs the human first), then gives hours worked (without the gaps before restarts), stop reason, spend, the gate on main, issues merged, issues given up with the reason, restarts, and what needs a human. Runs started on the same date share one log and one report. A real night also gets `reports/morning-<nightId>.html`: one page with no scripts (its Content Security Policy allows only inline styles), a Needs you box, a timeline of work, planned waits, restarts and time between runs, and a card per fix. It names the same log lines. Log values are escaped, and only a plain PR number with an `https` address becomes a link.
 
-**Discord.** If `DISCORD_WEBHOOK_URL` is set in `.env`, `post_report` sends the report there, cut to Discord's 2,000 characters. A failure is logged and does not fail the night. A crash during this step can post twice.
+**Discord.** If `DISCORD_WEBHOOK_URL` is set in `.env`, `post_report` sends a digest there: headline numbers, the handover, every PR with its outcome, and the gate on main, with link previews switched off. It is cut to Discord's 2,000 characters if needed. A failure is logged and does not fail the night. A crash during this step can post twice.
 
 ## 4. The exact steps of one fix
 
@@ -146,7 +148,7 @@ Night-level events (`start`, `resume`, `wait`, `stop`, `finish`) use the same fo
 
 ## 7. How a restart resumes
 
-This follows Omega cookbook recipe 39. The runner emits `workflow.checkpointed` after every step and waits for `onEvent`, so our saver finishes writing before the next step starts. `runner.resume(workflow, { input }, { checkpoint })` then continues from the checkpoint without re-running finished steps [checked].
+This follows Omega cookbook recipe 39. The runner emits `workflow.checkpointed` after every step and waits for `onEvent`, so our saver finishes writing before the next step starts. That includes the steps inside an agent's workflow: after each, the fix workflow emits a checkpoint that holds the agent's progress (`inFlightChildRuns`). The agent's own checkpoints arrive as `workflow.subgraph.checkpointed` and are not saved. `runner.resume(workflow, { input }, { checkpoint })` then continues from the checkpoint, inside the agent's workflow, without re-running finished steps [checked].
 
 **Preflight.** Before a real night starts or resumes, `src/core/preflight.js` checks by reading only that Tirion is installed, SonarQube has analysed the target, and the GitHub token's user can write to it. If not, nothing starts. `--check` does only this.
 
@@ -194,7 +196,7 @@ The defaults are proposals and can be changed in `.env`.
 
 **Spending.** Tirion's own cap (`TIRION_SESSION_COST_CAP_USD`) does not count usage covered by a Claude subscription [checked]. So the crew also keeps its own total from each session's `cost.estimated_usd_micros`. If the cost is missing or incomplete, the full per-fix allowance is counted.
 
-**STOP file.** Create `STOP` in the repo root. The current step finishes, which can take as long as that step's time limit, and no further step of the fix starts. This uses the `drain` signal of Omega's runner [checked]. The fix is kept in `paused` in the state with `status: "paused"`, any open PR stays open, and the report is written. Delete the file and run again to continue the same night from the next step. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
+**STOP file.** Create `STOP` in the repo root. The current step finishes, which can take as long as that step's time limit, and no further step of the fix starts. This uses the runner's live `breakpoints` [checked]. Once a step of a fix finishes while `STOP` exists, they pause the run before the next crew step, also inside an agent's workflow, where Omega's `drain` signal does not reach. The fix is kept in `paused` in the state with `status: "paused"`, any open PR stays open, and the report is written. Delete the file and run again to continue the same night from the next step. If a crash left a fix unfinished, a restart refuses to resume it while `STOP` exists.
 
 **`--dry-run`.** Reads SonarQube and prints the next 5 issues it would pick, skipping those real nights have tried. It does not clone, call Tirion, push, open PRs or merge: its workflow has no such steps, and the git and GitHub clients also refuse every push and every change. It writes to separate `dry-run` state, log and report files, so no issue is marked as tried.
 
@@ -235,7 +237,7 @@ Base URL: `https://sonarcloud.io/api` for `SONAR_REGION=eu`, `https://sonarqube.
 
 **Target setup, done by a person once:** import the target into SonarQube Cloud, turn on PR analysis, and assign a quality gate. The free plan analyses only PRs aimed at the main branch [checked], which ours are. If the target is a fork, PRs are opened inside the fork, never against the original repo.
 
-**Our own repo** is analysed by Automatic Analysis, which reads `.sonarcloud.properties`. It does not support coverage [checked], so CI measures coverage itself and requires 80% of lines. The Sonar scan in `ci.yml` is switched off, because SonarQube refuses it while Automatic Analysis is on [checked]. To use the scan instead, turn Automatic Analysis off, uncomment it and set the Actions secret `SONAR_TOKEN`.
+**Our own repo** is analysed by the SonarQube scan in `ci.yml`, which reads `sonar-project.properties` and uploads the coverage that `npm run coverage` writes (CI also requires 80% of lines). Automatic Analysis does not support coverage [checked] and SonarQube refuses the scan while it is on [checked], so it must be off in the project's settings. The scan needs the Actions secret `SONAR_TOKEN`.
 
 ## 10. How Tirion connects
 
@@ -282,7 +284,7 @@ Each step ends with passing tests. Tests use fake HTTP responses and a fake `tir
 | 1 | Should any Omega agent use a model itself? | No. Picking, gating and reporting must be exact, and it saves keys and cost. If judges expect model-driven agents, the best place is an Omega agent that writes Fixer's instructions |
 | 2 | Which model runs Tirion overnight? On the machine where this was planned, Google is not configured and the Claude plan is | Whatever Tirion is configured to use on the machine that runs the night |
 | 3 | What is the target repo and its test command? | Decided: `Nikil-Srinivasan/dayjs`. `TARGET_REPO` and `TARGET_TEST_COMMAND` in `.env` set them; the README has the values |
-| 4 | Do we need `omega-sdk` and `omega-memory` directly? | Decided in the skeleton: yes, all three. `omega-sdk` supplies `createOmega` and `tool`, `omega-memory` supplies the runtime's in-memory store, and `omega-core` supplies the workflow APIs |
+| 4 | Do we need `omega-sdk` and `omega-memory` directly? | Decided in the skeleton: yes, all three. `omega-sdk` supplies `createOmega` and `tool`, `omega-memory` supplies the runtime's memory store, a `FileMemoryStore` under `state/memory/`, and `omega-core` supplies the workflow APIs |
 
 ## 12. Sources
 

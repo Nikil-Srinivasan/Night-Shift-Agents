@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
+import { openMemory, rememberedTries } from "../src/core/memory.js";
 import { createState } from "../src/core/state.js";
 import { runNight } from "../src/index.js";
 import { clonePath } from "../src/tools/git.js";
@@ -177,6 +178,8 @@ test("a passing gate merges through the pull request and confirms the issue is f
     outcome: "merged",
     reason: null,
     prNumber: 7,
+    tries: 1,
+    feedback: null,
     prUrl: PR_URL,
     gate: "OK",
     failedConditions: [],
@@ -204,6 +207,24 @@ test("a failing gate closes the pull request and records the failing conditions"
   assert.equal(reason, `quality gate ERROR: ${BAD_TEXT}`);
   assert.deepEqual(failedConditions, [{ metric: "new_violations", actual: "1", fails: "> 0" }]);
   assert.equal(f.state.totals.closed, 1);
+  assert.equal(f.state.attempted["KEY-1"].feedback, `SonarQube quality gate ERROR: ${BAD_TEXT}.`);
+  assert.equal(f.state.attempted["KEY-1"].tries, 1);
+});
+
+test("a failing gate passes SonarQube's new issues back for the next try; a timeout passes nothing", async (t) => {
+  const f = setup(t);
+  Object.assign(f.world, { gate: "ERROR", conditions: [BAD_CONDITION] });
+  const found = { rule: "javascript:S1854", component: "proj:cart.js", textRange: { startLine: 2 }, message: "Remove\nthis." };
+  f.world.overrides["issues/search"] = () => Response.json({ issues: [found] });
+  const gate = await f.run(...TO_GATE);
+  assert.equal(gate.log.new_issues, 1);
+  assert.equal(gate.feedback, `SonarQube quality gate ERROR: ${BAD_TEXT}.\nNew issues it found in the change:\n- javascript:S1854 at cart.js:2: Remove this.`);
+
+  const g = setup(t);
+  Object.assign(g.world, { analysedAfter: Infinity });
+  const timedOut = await g.run(...TO_GATE);
+  assert.equal(timedOut.gate, "TIMEOUT");
+  assert.equal(timedOut.feedback, null);
 });
 
 test("only OK passes: WARN and NONE fail, and nothing merges without a passing gate", async (t) => {
@@ -266,6 +287,40 @@ test("every step can be repeated after a crash without doing its work twice", as
     assert.equal(f.state.totals.merged + f.state.totals.closed, 1);
     t.mock.restoreAll();
   }
+});
+
+test("record_outcome remembers what each try did, once even when a crash repeats it", async (t) => {
+  const f = setup(t);
+  const memory = openMemory(f.root);
+  f.stepsFor = ({ state }) => createGatekeeperSteps({ config: f.config, state, root: f.root, github: f.github, memory });
+  const closed = { lastStep: "close_pr", outcome: "closed", reason: "quality gate ERROR", prNumber: 7, feedback: "SonarQube quality gate ERROR." };
+  Object.assign(f.state.current, closed);
+  const before = structuredClone(f.state);
+  await f.run("record_outcome");
+  f.state = before; // The crash: the try was remembered, but the step's result was never saved.
+  assert.equal((await f.run("record_outcome")).log.memory_error, undefined);
+  const first = { nightId: "2026-12-18", tries: 1, outcome: "closed", reason: "quality gate ERROR", lastStep: "close_pr" };
+  assert.deepEqual(await rememberedTries(memory, "KEY-1"), [first]);
+  const [record] = await memory.list("global");
+  assert.equal(record.metadata.branch, BRANCH);
+  assert.equal(record.metadata.feedback, closed.feedback);
+
+  f.state.current = { ...before.current, lastStep: "confirm_on_main", outcome: "merged", reason: null };
+  await f.run("record_outcome");
+  const second = { nightId: "2026-12-18", tries: 2, outcome: "merged", reason: null, lastStep: "confirm_on_main" };
+  assert.deepEqual(await rememberedTries(memory, "KEY-1"), [first, second]);
+});
+
+test("a try that cannot be remembered still has its outcome recorded", async (t) => {
+  const f = setup(t);
+  const memory = { put: async () => Promise.reject(new Error("disk full")) };
+  f.stepsFor = ({ state }) => createGatekeeperSteps({ config: f.config, state, root: f.root, github: f.github, memory });
+  f.state.current.outcome = "merged";
+  const { status, log } = await f.run("record_outcome");
+  assert.equal(status, "ok");
+  assert.equal(log.memory_error, "disk full");
+  assert.equal(f.state.attempted["KEY-1"].outcome, "merged");
+  assert.equal(f.state.totals.merged, 1);
 });
 
 test("a branch that holds someone else's commits is neither overwritten nor deleted", async (t) => {

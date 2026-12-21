@@ -1,7 +1,15 @@
+import { rememberedTries } from "../core/memory.js";
 import { isProtectedFile } from "../core/safety.js";
 import { defineStep } from "../core/step.js";
 
 export const DRY_RUN_PICKS = 5;
+export const MAX_TRIES = 2;
+
+/**
+ * An issue is tried once, and once more only if the tests or the SonarQube gate said why the first
+ * fix failed. That feedback goes into Tirion's prompt. Without feedback, the same prompt would fail the same way.
+ */
+const canTry = (record) => !record || (Boolean(record.feedback) && record.outcome !== "merged" && (record.tries ?? 1) < MAX_TRIES);
 
 const SEVERITIES = ["BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"];
 const OLD_SEVERITIES = { BLOCKER: "BLOCKER", CRITICAL: "HIGH", MAJOR: "MEDIUM", MINOR: "LOW", INFO: "INFO" };
@@ -56,8 +64,11 @@ export function formatPicks(picks) {
   });
 }
 
-/** A dry run lists the next issues and picks none. `state.attempted` is read afresh on every pick. */
-export function createScoutSteps({ sonar, state, dryRun }) {
+/**
+ * A dry run lists the next issues and picks none. `state.attempted` is read afresh on every pick and decides
+ * what may be picked. `memory` holds what the earlier tries of each issue did; the pick hands that on.
+ */
+export function createScoutSteps({ sonar, state, dryRun, memory }) {
   return [
     defineStep({
       name: "pick_issue",
@@ -65,14 +76,20 @@ export function createScoutSteps({ sonar, state, dryRun }) {
       execute: async () => {
         const open = await sonar.searchOpenIssues();
         // The Fixer rejects every change to a protected file, so trying one would only waste a fix.
-        const fixable = open.filter((issue) => !Object.hasOwn(state.attempted, issue.key) && !isProtectedFile(fileOf(issue)));
+        const fixable = open.filter((issue) => canTry(state.attempted[issue.key]) && !isProtectedFile(fileOf(issue)));
         const ranked = rankIssues(fixable);
         const counts = { candidates: ranked.length, skipped: open.length - ranked.length };
         if (ranked.length === 0) return { status: "none", log: counts };
         if (dryRun) return { status: "listed", log: counts, picks: ranked.slice(0, DRY_RUN_PICKS).map(describeIssue) };
         const issue = describeIssue(ranked[0]);
         const { rule, severity, effort, file, startLine: line } = issue;
-        return { status: "ok", log: { rule, severity, effort, file, line, ...counts }, ...issue };
+        const pastTries = memory ? await rememberedTries(memory, issue.issueKey) : [];
+        const remembered = pastTries.length > 0 ? { pastTries } : {};
+        const tries = pastTries.length > 0 ? { remembered_tries: pastTries.length } : {};
+        const retryFeedback = state.attempted[issue.issueKey]?.feedback;
+        if (!retryFeedback) return { status: "ok", log: { rule, severity, effort, file, line, ...counts, ...tries }, ...issue, ...remembered };
+        const log = { rule, severity, effort, file, line, ...counts, retry: true, ...tries };
+        return { status: "ok", log, ...issue, retryFeedback, ...remembered };
       },
     }),
   ];

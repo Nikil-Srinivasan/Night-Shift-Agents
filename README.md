@@ -1,10 +1,12 @@
 # Night Shift Agents: the Tech Debt Night Crew
 
+[![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=Nikil-Srinivasan_Night-Shift-Agents&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Nikil-Srinivasan_Night-Shift-Agents)
+
 A crew of four Omega agents that fixes SonarQube issues in a real codebase while the team sleeps. Tirion writes each fix, the SonarQube Cloud quality gate decides whether it is merged, and a morning report says what happened.
 
 Built for the WeMakeDevs Nightshift Hackathon (17–23 Dec 2026): https://www.wemakedevs.org/hackathons/nightshift
 
-> **Status:** the code and its automated tests are complete. On the night of 20 December 2026 the crew ran unattended for 7h 5m against the real target repo and merged 5 fixes.
+> **Status:** the code and its automated tests are complete. On the night of 20 December 2026 the crew ran unattended for 7h 5m against the real target repo and merged 5 fixes. About 53 minutes of that was work; the rest was a planned hour between fixes.
 
 ## The chore
 
@@ -14,9 +16,9 @@ The crew does that work overnight, one issue at a time:
 
 | Agent | Job |
 |---|---|
-| **Scout** | Reads the open SonarQube issues, skips those already tried or in files the crew may not change, and picks the most severe, then the smallest |
-| **Fixer** | Makes a clean branch, hands the issue to Tirion, checks the change, runs the target's tests, and commits only if they pass |
-| **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges on a pass; otherwise it closes the pull request and records why |
+| **Scout** | Reads the open SonarQube issues, skips those already tried or in files the crew may not change, and picks the most severe, then the smallest. An issue whose fix failed the tests or the quality gate gets one more try, with that feedback |
+| **Fixer** | Makes a clean branch, hands the issue to Tirion, checks the change, runs the target's tests, and commits only if they pass. On a retry, Tirion's prompt includes the failing test output or SonarQube's verdict and the new issues it found |
+| **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges on a pass; otherwise it closes the pull request, records why, and reads the new issues SonarQube found in it, for the retry |
 | **Reporter** | Writes the morning report from the night's log. Every fact names the log lines it came from |
 
 ## Architecture
@@ -35,7 +37,8 @@ flowchart LR
   State --> Reporter --> Report[Morning report]
 ```
 
-- **Omega** runs the steps, saves a checkpoint after each one, and resumes from it after a crash. The agents' steps are plain code and make no model calls, so picking, gating and reporting are predictable.
+- **Omega** runs the steps, saves a checkpoint after each one, and resumes from it after a crash. The agents' steps are plain code and make no model calls. This is on purpose: what to pick, whether to merge and what to report must be predictable and checkable, so the only judgement left to a model is the fix itself, and SonarQube and the tests check that.
+- **The feedback loop.** SonarQube and the tests do more than say no. When a fix fails, what they said is saved with the issue. Scout then picks it once more, and Tirion gets that feedback in its prompt: the end of the test output, or the gate's failed conditions with the new issues SonarQube found in the pull request. A second failure ends it. A timeout says nothing about the fix, so it gets no retry.
 - **Tirion** is the only part of the crew that uses an AI model. It runs headlessly in a separate clone of the target, with a time limit.
 - **SonarQube Cloud** supplies the issues and has the final say through its quality gate. The crew only reads from it.
 
@@ -68,7 +71,7 @@ Then fill in `.env`. Git ignores it; never commit it.
 | `GITHUB_TOKEN` | A token limited to the target repo, with write access to contents and pull requests |
 | `TARGET_REPO` | `owner/name` |
 | `TARGET_TEST_COMMAND` | Must also install dependencies, because tests run in a clean checkout. It must pass on the unchanged target; the crew checks that before it calls Tirion. For example `npm ci && npm test` |
-| `DISCORD_WEBHOOK_URL` | Optional: also posts the report to Discord |
+| `DISCORD_WEBHOOK_URL` | Optional: also posts a digest of the report to Discord: headline numbers, the handover, every PR and the gate on main |
 | `TIRION_SETTINGS` | Optional: a Tirion settings file to use instead of your own, such as `local-model.toml` |
 
 Optional limits, with their defaults:
@@ -136,7 +139,8 @@ caffeinate -i npm run night
 
 Afterwards, look at:
 
-- `reports/morning-YYYY-MM-DD.md`: the report, named after the date the night started
+- `reports/morning-YYYY-MM-DD.md`: the report, named after the date the night started. It opens with a three-line handover: what got done, what went wrong and why, and what needs you first
+- `reports/morning-YYYY-MM-DD.html`: the same night as one self-contained page, with a Needs you box, a timeline of work, planned waits and restarts, and a card per fix
 - `runs/night-shift-YYYY-MM-DD.log`: one timestamped line per finished step
 - `state/progress.json`: what a restart continues from (ignored by git)
 
@@ -155,7 +159,15 @@ caffeinate -i npm run night
 
 ## Pull-the-plug test
 
-**Automated, no accounts needed.** This kills a real process with `SIGKILL` inside every step, restarts it, and checks that only the interrupted step runs again:
+**Watch it, no accounts needed.**
+
+```bash
+npm run demo:plug-pull
+```
+
+This starts the real crew against local stand-ins for GitHub, SonarQube and Tirion (`test/fake-services.js` and `test/fake-tirion.js`) with two issues to fix, and prints each step as it finishes. It kills the crew with `SIGKILL` in the middle of `run_tirion`, and again right after GitHub merged the first pull request but before the crew heard back. It restarts the crew each time. At the end it prints the `event=resume` lines from the log, then `nothing done twice: 2 PRs, 2 merges, 3 Tirion calls`. The third Tirion call is the run the plug cut off, which never finished and so runs again. It takes about 10 seconds, and the throwaway repo, log and morning report stay in the folder it names.
+
+**Automated.** This kills a real process with `SIGKILL` inside every step, restarts it, and checks that only the interrupted step runs again:
 
 ```bash
 node --test test/resume.test.js
@@ -218,7 +230,7 @@ npm test
 npm run coverage   # writes coverage/lcov.info and requires 80% of lines
 ```
 
-CI runs lint and tests with coverage on every pull request and on `main`. SonarQube Cloud analyses this repo through its own Automatic Analysis, set up in `.sonarcloud.properties`. The SonarQube scan in `ci.yml` is switched off, because the two cannot run together.
+CI runs lint and tests with coverage on every pull request and on `main`, then the SonarQube Cloud scan, which uploads `coverage/lcov.info` so SonarQube shows coverage. The scan reads `sonar-project.properties`: sources in `src`, tests in `test`. It needs the Actions secret `SONAR_TOKEN`, and Automatic Analysis turned off in the project's SonarQube Cloud settings, because the two cannot run together. The optional Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION` (`us` or `eu`, default `eu`) override the file. Pull requests from forks get no secrets, so they are not analysed.
 
 ## Results
 
@@ -229,7 +241,9 @@ A supervised run on 20 December 2026 fixed one issue in about 3 minutes, at an e
 - 8 issues tried, 5 fixed and merged: [PR #2](https://github.com/Nikil-Srinivasan/dayjs/pull/2), [#3](https://github.com/Nikil-Srinivasan/dayjs/pull/3), [#4](https://github.com/Nikil-Srinivasan/dayjs/pull/4), [#5](https://github.com/Nikil-Srinivasan/dayjs/pull/5), [#6](https://github.com/Nikil-Srinivasan/dayjs/pull/6). Each passed the tests and the SonarQube quality gate, and SonarQube shows the issue as fixed on main
 - 3 given up, with nothing pushed: the model sent a reply its server could not read, a fix failed the tests, and a fix ran out of time
 - The SonarQube quality gate on main still passes
-- The model cost $0. The report's $2.17 estimate is the afternoon's $0.17 plus the full $2 budget counted for the fix that timed out, because Tirion could not report its cost
+- The model cost $0. The report's $2.17 estimate is the afternoon's $0.17 plus the full $2 budget counted for the fix that timed out, because Tirion could not report its cost. The crew counts an unknown cost as the full budget so a limit can never be passed by accident; since this night, the log marks such a cost as `cost_unknown` and the report names it
+- About 53 minutes of the 7h 5m was work. The other 6h 12m was the planned hour between fixes (`MINUTES_BETWEEN_FIXES=60`), which the report now measures
+- This night ran before the feedback loop existed, so its 3 failed issues were not retried
 
 The night and the afternoon run share one [log](runs/night-shift-2026-12-20.log) (the night starts at line 19) and one [morning report](reports/morning-2026-12-20.md).
 

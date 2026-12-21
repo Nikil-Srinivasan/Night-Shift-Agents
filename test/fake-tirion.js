@@ -1,6 +1,7 @@
 // Stands in for the Tirion CLI: node fake-tirion.js <scenario> <calls file> <Tirion's arguments>
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { GIT } from "./git-path.js";
 
 const [scenario, callsFile, ...args] = process.argv.slice(2);
 const valueOf = (flag) => args[args.indexOf(flag) + 1];
@@ -27,6 +28,11 @@ const scenarios = {
   nothing: () => {},
   // A different change for each issue.
   marks: () => appendFileSync("cart.js", `// ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}\n`),
+  // As `marks`, then still busy for 2 seconds, long enough to pull the plug in the middle of the run.
+  "marks-slowly": () => {
+    scenarios.marks();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  },
   breaks: () => writeFileSync("cart.js", "broken\n"),
   suppresses: () => writeFileSync("cart.js", `${readFileSync("cart.js", "utf8")}// NOSONAR\n`),
   "edits-ci": () => {
@@ -55,7 +61,7 @@ const scenarios = {
   },
   commits: () => {
     writeFileSync("cart.js", fixed);
-    execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qam", "mine"]);
+    execFileSync(GIT, ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qam", "mine"]);
   },
 };
 

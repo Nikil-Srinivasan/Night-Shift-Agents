@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCrew } from "../src/index.js";
 import { defineStep } from "../src/core/step.js";
+import { GIT } from "./git-path.js";
 
 export const CREW = createCrew({ config: { sonar: {} }, state: { attempted: {} }, root: ".", dryRun: false });
 
@@ -19,7 +20,7 @@ export function tempDir(t) {
 
 export function gitIn(cwd, ...args) {
   const identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"];
-  return execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" }).trim();
+  return execFileSync(GIT, [...identity, ...args], { cwd, encoding: "utf8" }).trim();
 }
 
 /** An issue as api/issues/search returns it, without the fields the crew does not read. */
@@ -48,17 +49,21 @@ export function mockFetch(t, answer) {
   return requests;
 }
 
-/** The real crew's steps, each answering "ok" unless `results` gives a status or a function. */
+/**
+ * The real crew's steps, each answering "ok" unless `results` gives a status or a function. An "ok"
+ * pick names issue KEY, as Scout's handoff to the Fixer must name one.
+ */
 export function fakeCrew(results = {}) {
   return Object.fromEntries(
     Object.entries(CREW).map(([agent, steps]) => [
       agent,
       steps.map(({ name, description }) => {
         const result = results[name] ?? "ok";
+        const picked = name === "pick_issue" && result === "ok" ? { issueKey: "KEY" } : {};
         return defineStep({
           name,
           description,
-          execute: typeof result === "function" ? result : () => ({ status: result }),
+          execute: typeof result === "function" ? result : () => ({ status: result, ...picked }),
         });
       }),
     ]),

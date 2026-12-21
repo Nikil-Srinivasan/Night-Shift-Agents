@@ -51,6 +51,12 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
       "issues/search": () => {
         const key = query.get("issues");
         if (key) return { issues: [{ key, issueStatus: fixed.has(key) ? "FIXED" : "OPEN" }] };
+        const number = query.get("pullRequest");
+        if (number) {
+          const failing = gateOf(keyOf(pulls[number - 1])) !== "OK";
+          const found = { rule: "javascript:S1854", component: "proj:cart.js", textRange: { startLine: 2 }, message: "Remove this useless assignment." };
+          return { issues: failing ? [found] : [] };
+        }
         const open = issues.filter((issue) => !fixed.has(issue.key));
         return { paging: { total: open.length }, issues: open };
       },
@@ -72,7 +78,10 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
     for await (const chunk of request) text += chunk;
     const { method } = request;
     const url = new URL(request.url, "http://localhost");
-    const [, host, rest] = /^\/([^/]+)(.*)$/.exec(url.pathname);
+    // "/<host><rest>": the host is everything up to the second slash.
+    const slash = url.pathname.indexOf("/", 1);
+    const host = url.pathname.slice(1, slash === -1 ? undefined : slash);
+    const rest = slash === -1 ? "" : url.pathname.slice(slash);
     const isGithub = host === "api.github.com";
     const path = isGithub ? rest.replace(/^\/repos\/[^/]+\/[^/]+/, "") : rest.replace("/api/", "");
     const answer = isGithub ? github(method, path, url.searchParams, text && JSON.parse(text)) : sonar(path, url.searchParams);

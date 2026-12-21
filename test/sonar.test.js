@@ -95,3 +95,21 @@ test("endpoints that change issues or hotspots are refused before any request", 
   }
   assert.equal(requests.length, 0);
 });
+
+test("the new issues in a pull request are read, so a failed gate can say what to fix", async (t) => {
+  const found = sonarIssue("N", { component: "proj:src/b.js", rule: "javascript:S1854", message: "Useless." });
+  const requests = mockFetch(t, () => Response.json({ issues: [found, sonarIssue("M", { textRange: undefined })] }));
+  assert.deepEqual(await client().sonar.pullRequestIssues(7), [
+    { rule: "javascript:S1854", message: "Useless.", file: "src/b.js", line: 3 },
+    { rule: "javascript:S1481", message: "Remove it.", file: "src/a.js", line: null },
+  ]);
+  const [{ url, method }] = requests;
+  assert.equal(method, "GET");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    componentKeys: "proj",
+    organization: "org",
+    pullRequest: "7",
+    issueStatuses: "OPEN",
+    ps: "10",
+  });
+});

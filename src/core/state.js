@@ -45,10 +45,23 @@ export function loadState(path) {
   return state;
 }
 
+/**
+ * The step a resume from this checkpoint runs first. When that is an agent's workflow that already began,
+ * it is the step inside it: Omega keeps the agent's own checkpoint in the fix workflow's checkpoint, under
+ * `inFlightChildRuns` while the agent runs, and in its step's `childRuns` once the agent paused.
+ */
+export function pendingStep(checkpoint) {
+  const next = checkpoint.nextNodeIds[0];
+  const { inFlightChildRuns, steps = [] } = checkpoint.state ?? {};
+  const child =
+    inFlightChildRuns?.[next]?.childRuns?.[0]?.checkpoint ?? steps.findLast((step) => step?.nodeId === next)?.childRuns?.[0]?.checkpoint;
+  return child ? pendingStep(child) : (next ?? "final");
+}
+
 /** Says where an unfinished night continues, for the log. */
 export function describeResume({ checkpoint, current, stopReason }) {
   if (!checkpoint) return stopReason ? "resumed at step check_main_gate" : "resumed between fixes";
-  const step = checkpoint.nextNodeIds[0] ?? "final";
+  const step = pendingStep(checkpoint);
   const issue = current?.issueKey ? ` of issue ${current.issueKey}` : "";
   return `resumed at step ${step}${issue}`;
 }
