@@ -1,6 +1,7 @@
 // Stands in for the Tirion CLI: node fake-tirion.js <scenario> <calls file> <Tirion's arguments>
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { GIT } from "./git-path.js";
 
 const [scenario, callsFile, ...args] = process.argv.slice(2);
 const valueOf = (flag) => args[args.indexOf(flag) + 1];
@@ -60,7 +61,7 @@ const scenarios = {
   },
   commits: () => {
     writeFileSync("cart.js", fixed);
-    execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qam", "mine"]);
+    execFileSync(GIT, ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qam", "mine"]);
   },
 };
 

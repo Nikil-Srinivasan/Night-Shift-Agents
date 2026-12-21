@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCrew } from "../src/index.js";
 import { defineStep } from "../src/core/step.js";
+import { GIT } from "./git-path.js";
 
 export const CREW = createCrew({ config: { sonar: {} }, state: { attempted: {} }, root: ".", dryRun: false });
 
@@ -19,7 +20,7 @@ export function tempDir(t) {
 
 export function gitIn(cwd, ...args) {
   const identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"];
-  return execFileSync("git", [...identity, ...args], { cwd, encoding: "utf8" }).trim();
+  return execFileSync(GIT, [...identity, ...args], { cwd, encoding: "utf8" }).trim();
 }
 
 /** An issue as api/issues/search returns it, without the fields the crew does not read. */
