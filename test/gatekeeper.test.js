@@ -188,6 +188,7 @@ test("a passing gate merges through the pull request and confirms the issue is f
     failedConditions: [],
     mergeSha: "merge-sha-123456",
     issueStatus: "fixed",
+    review: { verdict: "approve", rounds: 1 },
   });
   assert.equal(f.state.totals.merged, 1);
   assert.equal(gitIn(f.remote, "rev-parse", "trunk"), trunk, "git itself never moves the main branch");
@@ -439,6 +440,7 @@ test("a review that does not approve this commit refuses the merge", async (t) =
 
 test("a review that gave no verdict leaves the pull request open, and records it", async (t) => {
   const f = setup(t);
+  await f.run("push_branch", "open_pr");
   f.state.current.review = { round: 1, reason: "Tirion ran out of time" };
   const left = await f.run("leave_open", "record_outcome");
   const [pull] = f.world.pulls;
@@ -496,7 +498,7 @@ test("in a night, each Gatekeeper step is saved and logged", async (t) => {
   assert.equal(state.stopReason, "no issues left");
   const log = lines.join("\n");
   assert.match(log, /step=push_branch issue=KEY-1 status=ok branch=nightcrew\/KEY-1 sha=\w{12} /);
-  assert.match(log, /step=open_pr .*pr=7 url=https:\/\/github.com\/owner\/shop\/pull\/7 reused=false /);
+  assert.match(log, /step=open_pr .*pr=7 url=https:\/\/github.com\/owner\/shop\/pull\/7 round=1 reused=false /);
   assert.match(log, /step=wait_for_gate .*status=failed pr=7 gate=ERROR failed_conditions="new_violations=1 \(fails if > 0\)" polls=2 /);
   assert.match(log, /step=close_pr .*status=ok pr=7 outcome=closed reason="quality gate ERROR/);
   assert.match(log, /step=record_outcome .*outcome=closed /);

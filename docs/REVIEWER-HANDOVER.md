@@ -39,7 +39,8 @@ session (the work is on the `reviewer-agent` branch).
   run per fix, and one more per reviewed pull request.
 - `test/workflow.test.js` 16/16 (including the loop, the round ceiling and a resume inside round 2),
   `test/review.test.js` 13/13, `test/reviewer.test.js` 13/13, and the agents, config, preflight, safety,
-  gatekeeper, fixer and index suites pass.
+  gatekeeper, fixer, index, reporter, memory, state, log, scout and sonar suites pass. `npx eslint .`
+  is clean.
 
 ## Fixed on the way, worth knowing
 

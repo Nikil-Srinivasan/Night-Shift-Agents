@@ -72,10 +72,10 @@ test("a second review token is checked only when one is set, and it must be anot
   const withToken = (t, who, repo = { archived: false, permissions: { push: true } }) => {
     const root = setup(t);
     writeFileSync(join(root, ".env"), `${ENV}\nREVIEW_GITHUB_TOKEN=fake-review\n`);
+    // The services answer as they do everywhere else; only the target repo and `/user` differ here.
+    const answers = services({ "/repos/owner/shop": repo });
     mockFetch(t, (url, call, request) =>
-      url.pathname === "/user"
-        ? Response.json({ login: who[request.headers.Authorization] })
-        : Response.json({ ...services()[url.pathname], ...(url.pathname === "/repos/owner/shop" && repo) }),
+      url.pathname === "/user" ? Response.json({ login: who[request.headers.Authorization] }) : answers(url, call, request),
     );
     return root;
   };
