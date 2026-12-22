@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config.js";
 import {
   cappedDiff,
   checkedVerdict,
+  decisionOf,
   issueFromPull,
   MAX_COMMENT_CHARS,
   mergeAllowed,
@@ -61,6 +62,12 @@ test("a verdict is only taken when there is something to act on", () => {
   assert.equal(routeOf("request_changes"), "revise");
   assert.equal(routeOf("approve"), "done");
   assert.equal(routeOf("unavailable"), "done");
+});
+
+test("the posted review opens with the decision the crew recorded", () => {
+  assert.equal(decisionOf("approve"), "Approved");
+  assert.equal(decisionOf("request_changes"), "Fix required");
+  assert.equal(decisionOf(undefined), "Fix required", "anything but an approval reads as a decision to fix");
 });
 
 test("an approval counts only for its own round and commit", () => {
@@ -163,7 +170,7 @@ test("the pass reviews an unreviewed pull request, then merges it", async (t) =>
   assert.deepEqual({ listed: result.listed, worked: result.worked, left: result.left }, { listed: 1, worked: 1, left: 0 });
   assert.equal(f.world.reviewed, 1);
   assert.equal(f.world.posted.length, 1);
-  assert.match(f.world.posted[0].body, /This fixes js:S1481 and nothing else\./);
+  assert.match(f.world.posted[0].body, /^## Decision: Approved\n\n_Automated review by the Night Shift reviewer agent\._\n\nThis fixes js:S1481 and nothing else\./);
   assert.deepEqual(f.world.merged, [{ number: 7, sha: f.head }]);
   assert.deepEqual(f.world.deleted, [{ branch: BRANCH, sha: f.head }]);
   // Its own log and its own state, never the night's.
@@ -185,7 +192,7 @@ test("a review that asks for changes is posted and never merged", async (t) => {
   });
   const result = await f.pass([f.pullOf()]);
   assert.equal(result.left, 1);
-  assert.match(f.world.posted[0].body, /Rename the helper\./);
+  assert.match(f.world.posted[0].body, /^## Decision: Fix required\n\n_Automated review by the Night Shift reviewer agent\._\n\nRename the helper\./);
   assert.deepEqual(f.world.merged, []);
   assert.deepEqual(f.world.deleted, []);
 });

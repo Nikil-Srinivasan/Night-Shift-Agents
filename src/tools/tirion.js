@@ -108,6 +108,8 @@ export function createTirion({ timeoutSeconds, reviewTimeoutSeconds = timeoutSec
         exit: outcome.exitCode,
         classification: result.exit_classification ?? outcome.status,
         reason: ok ? null : failureReason(outcome, result),
+        // The answer itself, for the crew's own notes: the fix run says what it changed and why.
+        text: result.final_text ?? "",
         // A local model now and then sends a reply its server cannot read. A new attempt usually works.
         connectionLost: outcome.exitCode === CONNECTION_LOST || (!ok && /provider stream failed/.test(result.error)),
         neverStarted,

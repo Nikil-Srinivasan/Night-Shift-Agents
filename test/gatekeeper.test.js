@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
 import { openMemory, rememberedTries } from "../src/core/memory.js";
+import { issueFromPull } from "../src/core/review.js";
 import { createState } from "../src/core/state.js";
 import { runNight } from "../src/index.js";
 import { clonePath } from "../src/tools/git.js";
@@ -166,8 +167,22 @@ test("a passing gate merges through the pull request and confirms the issue is f
   assert.equal(opened.gateDeadlineAt, "2026-12-18T22:15:00.000Z");
   const [pull] = f.world.pulls;
   assert.equal(pull.base, "trunk");
-  assert.equal(pull.title, "Fix js:S1481 in cart.js");
+  assert.equal(pull.title, "[Automated] Fix js:S1481 in cart.js");
+  // A reader learns what this is, which issue it answers, and how it was verified — and the machine-readable
+  // block the standalone pass reads back stays, indented so Markdown cannot touch the issue's own text.
+  assert.deepEqual(pull.body.split("\n").slice(0, 7), [
+    "> **Automated change** by the Tech Debt Night Crew: headless Tirion fixed one SonarQube issue in a",
+    "> clean checkout, and the project's own tests passed on it.",
+    "",
+    "### The issue",
+    "- **Rule:** `js:S1481` (severity LOW)",
+    "- **Where:** `cart.js:2`",
+    "- **SonarQube issue:** `KEY-1`",
+  ]);
+  assert.ok(pull.body.includes("- **Files:** `cart.js`"), "the changed files are named");
+  assert.ok(!pull.body.includes("- **Area:**"), "a file at the repository root names no wider area");
   assert.match(pull.body, /^ {4}Message: Remove @someone `x`\.$/m);
+  assert.deepEqual(issueFromPull(pull), { rule: "js:S1481", message: "Remove @someone `x`.", file: "cart.js", startLine: 2 });
 
   const gate = await f.run("wait_for_gate");
   assert.deepEqual(gate.log, { pr: 7, gate: "OK", failed_conditions: null, polls: 2 });
@@ -193,6 +208,23 @@ test("a passing gate merges through the pull request and confirms the issue is f
   assert.equal(f.state.totals.merged, 1);
   assert.equal(gitIn(f.remote, "rev-parse", "trunk"), trunk, "git itself never moves the main branch");
   assert.equal(f.requests.find(({ url }) => url.host === "api.github.com").headers.Authorization, "Bearer fake-github");
+});
+
+test("the description states what the fix run said about its own change", async (t) => {
+  const f = setup(t);
+  f.state.current.summary = { rootCause: "the local was never read", fix: "removed the local", area: "cart.js and its tests" };
+  await f.run("push_branch");
+  await f.run("open_pr");
+  const [pull] = f.world.pulls;
+  assert.deepEqual(pull.body.split("\n").slice(8, 14), [
+    "### The change",
+    "- **Root cause:** the local was never read",
+    "- **Fix:** removed the local",
+    "- **Files:** `cart.js`",
+    "- **Area:** cart.js and its tests",
+    "",
+  ]);
+  assert.ok(!pull.body.includes("Review round"), "the first round is not a revision of a review");
 });
 
 test("a failing gate closes the pull request and records the failing conditions", async (t) => {

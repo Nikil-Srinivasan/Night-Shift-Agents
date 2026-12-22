@@ -152,6 +152,8 @@ test("the prompt carries the issue, the pull request and the change, and the rou
   assert.match(prompt, /- Title: "Fix js:S1481 in cart\.js"/);
   assert.match(prompt, /Description: "Tech Debt Night Crew fixed/);
   assert.match(prompt, /\+export const total = \(items\) => items\.length;/);
+  // The review itself is asked for as a short structured note, not as prose.
+  assert.match(prompt, /### What I checked/);
   // An earlier round's approval is cleared here, so nothing stale can authorise a later merge.
   assert.deepEqual(f.state.current.review, { round: 1 });
   assert.equal(f.state.current.review.verdict, undefined);
@@ -161,7 +163,7 @@ test("without a second account the verdict is one comment, and repeating the ste
   const f = setup(t);
   await f.run("read_change", "review_change", "post_review");
   assert.equal(f.world.writes.length, 1);
-  assert.match(f.world.writes[0].body, /This fixes js:S1481 and nothing else\./);
+  assert.match(f.world.writes[0].body, /^## Decision: Approved\n\n_Automated review by the Night Shift reviewer agent\._\n\nThis fixes js:S1481 and nothing else\./);
   assert.match(f.world.writes[0].body, /<!-- tech-debt-night-crew review [0-9a-f]{12} round=1 -->/);
   assert.deepEqual(f.posts(), ["/issues/7/comments"]);
 

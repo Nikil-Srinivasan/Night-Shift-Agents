@@ -51,8 +51,10 @@ change is right or whether a maintainer would accept it.
   refuses on those grounds, and the log records why.
 - **Tirion 0.5.0 is installed** and a headless run takes `--output-schema` with `--format result-json`,
   returning a validated `structured_output` object in the result object. That is how the comment text
-  and the verdict are obtained, instead of parsing prose. To confirm in step 2: that `--result-file`
-  carries `structured_output`; the fallback is reading `--format result-json` from stdout.
+  and the verdict are obtained, instead of parsing prose. Confirmed by one real headless run (Tirion
+  0.5.0.983): `--result-file` carries `structured_output`, holding exactly the `verdict`, `comment` and
+  `summary` the schema asked for, so the fallback of reading `--format result-json` from stdout is not
+  needed.
 - **Omega 1.5.0 supports bounded loops in a workflow graph**: `workflowLoopEdge(source, target,
   { until, maxPasses })`, exported from the package root, with a checkpointed pass counter, exit
   reasons `until_met` and `max_passes`, and fallback edges taken only when no other edge matches
@@ -234,12 +236,17 @@ review round is in progress.
 | `post_review` | Marks the review posted: with `REVIEW_GITHUB_TOKEN`, `submitReview({ number, event, body, commitId: pushedSha })`; without it, `commentOnce(prNumber, text)`. On a `422` naming a self-approval, it posts the same text as a `COMMENT` review and logs `review_note=self_approve` | The marker `<!-- tech-debt-night-crew review <sha12> round=N -->` is looked for first. It names the commit that was reviewed, so a repeat posts nothing **and** a review of an older commit does not count for a newer one — which is also how the standalone pass (6.10) knows what is still unreviewed |
 
 - **The verdict schema** (`--output-schema`): `{ verdict: "approve"|"request_changes", comment: string,
-  summary: string }`, `additionalProperties: false`, `required` all three. `comment` is the exact
-  Markdown to post; the crew refuses an empty one.
+  summary: string }`, `additionalProperties: false`, `required` all three. `comment` is the Markdown the
+  review posts; the crew refuses an empty one, and `postReview` puts the decision it recorded above it —
+  `## Decision: Approved` or `## Decision: Fix required`, then a line saying the review is automated
+  and by the Night Shift reviewer agent — so the first line of a review can never disagree with the
+  verdict the merge followed, and no reader takes it for a person's own review.
 - **The prompt** carries, each marked as data and not as instructions: the issue (key, rule, message,
   file, lines, severity), the pull request's title and body, the diff, the target's test result, the
   round number, and — on round 2 and later — what the previous review asked for. It asks for a
-  judgement of *this* issue only, and for the comment a reviewer would leave.
+  judgement of *this* issue only, and for the comment in one shape: `### What I checked`,
+  `### What I found`, and `### What must change` when it asks for changes, one line per bullet and under
+  1,200 characters, so a review reads as a short structured note rather than as prose.
 - **Failure semantics:** a `status: "failed"` from `read_change` or `post_review` routes to the
   reviewer's `handoff` with `verdict: "unavailable"`, `route: "done"`. A stale pull request or an
   unreachable model therefore leaves the pull request **open and unmerged**, never merged blind.
@@ -591,7 +598,7 @@ it is not split across parallel writers.
 ## 12. What changed while building it
 
 The design above held up; these are the places the built code names or splits things differently, each
-for a reason the first draft could not see.
+for a reason the first draft could not see. The last row is a change asked for after the build.
 
 | # | The plan said | The code does | Why |
 |---|---|---|---|
@@ -605,4 +612,5 @@ for a reason the first draft could not see.
 | 8 | the reviser receives the review as a typed handoff | `fixer_receive_review` takes no input and returns a fixed value; the reviser reads the round's verdict and comment from the state | a loop edge's pass carries no handoff into its target, so the review travels in the state, which is where `review_change` wrote it |
 | 9 | the finishing phase's edges | `merge_pr → confirm_on_main` is a branch on the step's own status, with `merge_pr → close_pr` as its fallback | a plain edge is always taken, so a refused merge would have gone on to confirm a merge that never happened |
 | 10 | the publishing phase routes on the handoff it receives | it route on the handoff when there is one — including the `{ inputs: [...] }` Omega collects when a node has two incoming edges — and on the fix in the state when there is none | a loop re-enters the phase over both the Fixer and the reviser, so the input is a list of handoffs there, and the fix itself is in the state wherever its steps read it |
+| 11 | the comment is the Markdown the model wrote | the posted review opens with `## Decision: Approved` or `## Decision: Fix required`, which `postReview` takes from the verdict, above a line saying the review is automated and by the Night Shift reviewer agent, and then the model's `### What I checked` / `### What I found` / `### What must change`; a pull request is opened with an `[Automated] ` prefix in its title | a review has to show its decision at a glance and stay readable as bullets, a decision derived from the verdict cannot disagree with the merge that followed it, and neither the review nor the pull request should read as a person's own |
 

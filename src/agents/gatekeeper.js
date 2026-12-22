@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { rememberTry } from "../core/memory.js";
 import { reviewApproves } from "../core/review.js";
@@ -24,8 +25,11 @@ function gateFailure({ gate, failed, problem, pushedSha }) {
   return `quality gate ${gate}${conditions}`;
 }
 
+/** Inline code for a name the repository chose: a backtick of its own would end the span early. */
+const code = (text) => `\`${oneLine(text).replaceAll("`", "'")}\``;
+
 /** The issue's text can contain anything, so it goes in an indented block, where Markdown has no effect. */
-function pullText({ issueKey, rule, severity, file, startLine, message, files = [], round = 1 }) {
+function pullText({ issueKey, rule, severity, file, startLine, message, files = [], round = 1, summary = null }) {
   const place = startLine ? `${file}:${startLine}` : file;
   const details = [
     `Issue:    ${issueKey}`,
@@ -35,13 +39,37 @@ function pullText({ issueKey, rule, severity, file, startLine, message, files = 
     `Message:  ${message}`,
     `Changed:  ${files.join(", ")}`,
   ];
+  // What the fix run said about its own change: the crew invents none of it. A run that said nothing
+  // leaves those lines out, and the directories of the changed files stand in for the area.
+  const areas = [...new Set(files.map((one) => dirname(one)))].filter((one) => one && one !== ".");
+  const change = [
+    ...(summary?.rootCause ? [`- **Root cause:** ${oneLine(summary.rootCause)}`] : []),
+    ...(summary?.fix ? [`- **Fix:** ${oneLine(summary.fix)}`] : []),
+    `- **Files:** ${files.length > 0 ? files.map(code).join(", ") : "(none recorded)"}`,
+    ...(summary?.area ? [`- **Area:** ${oneLine(summary.area)}`] : areas.length > 0 ? [`- **Area:** ${areas.map(code).join(", ")}`] : []),
+  ];
   return {
-    title: `Fix ${rule} in ${oneLine(file)}`,
+    // The title says who did this: a reader of the pull request list should know at a glance.
+    title: `[Automated] Fix ${rule} in ${oneLine(file)}`,
     body: [
-      "Tech Debt Night Crew fixed one SonarQube issue with Tirion. The project's tests passed.",
+      "> **Automated change** by the Tech Debt Night Crew: headless Tirion fixed one SonarQube issue in a",
+      "> clean checkout, and the project's own tests passed on it.",
       "",
+      "### The issue",
+      `- **Rule:** ${code(rule)}${severity ? ` (severity ${oneLine(severity)})` : ""}`,
+      `- **Where:** ${code(place)}`,
+      `- **SonarQube issue:** ${code(issueKey)}`,
+      "",
+      "### The change",
+      ...change,
+      "",
+      "### Verification",
+      "- **Tests:** the project's own tests passed on this change.",
       // A later round says so: the Reviewer reads this description before the diff.
-      ...(round > 1 ? [`Review round ${round}: this revision answers the review on this pull request.`, ""] : []),
+      ...(round > 1 ? [`- **Review round ${round}:** this revision answers the review on this pull request.`] : []),
+      "",
+      "### SonarQube's record",
+      "",
       ...details.map((line) => `    ${oneLine(line)}`),
       "",
       "This is merged automatically if the SonarQube quality gate passes and the review approves it, and closed if either does not.",

@@ -21,13 +21,15 @@ appendFileSync(callsFile, `${JSON.stringify({ args, cwd: process.cwd(), env: pro
 const prompt = valueOf("--prompt") ?? "";
 
 // Declared, not a const arrow: a review run answers before the scenarios below are built.
-function finish(code, classification, error, modelSteps = 3, structured = undefined) {
+function finish(code, classification, error, modelSteps = 3, structured = undefined, text = undefined) {
   const result = {
     exit_code: code,
     exit_classification: classification,
     error,
     model_steps: modelSteps,
     ...(structured !== undefined && { structured_output: structured }),
+    // The real CLI always writes the run's last answer; the crew reads it for the pull request's description.
+    ...(text !== undefined && { final_text: text }),
   };
   writeFileSync(valueOf("--result-file"), JSON.stringify(result));
   process.exit(code);
@@ -37,6 +39,11 @@ const scenarios = {
   nothing: () => {},
   // A different change for each issue.
   marks: () => appendFileSync("cart.js", `// ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}\n`),
+  // As `marks`, and the run ends its answer with what it changed and why, as the fix prompt asks.
+  summarises: () => {
+    scenarios.marks();
+    finish(0, "success", undefined, 3, undefined, "Root cause: the local was never read.\nFix: the unused local is gone.\nArea: cart.js");
+  },
   // As `marks`, then still busy for 2 seconds, long enough to pull the plug in the middle of the run.
   "marks-slowly": () => {
     scenarios.marks();

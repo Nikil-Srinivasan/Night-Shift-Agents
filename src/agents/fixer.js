@@ -38,6 +38,22 @@ export function testFeedback({ stdout = "", stderr = "" }) {
   return tail.length > FEEDBACK_CHARS ? tail.slice(-FEEDBACK_CHARS) : tail;
 }
 
+/**
+ * What the fix run said about its own change, read from its answer: the root cause, the fix, and the area
+ * it covers. A run that said nothing useful leaves these out of the pull request's description.
+ */
+export function fixSummary(answer) {
+  // A labelled line and the indented lines that continue it, so an answer the model wrapped is not cut in half.
+  const read = (label) => new RegExp(`^[ \\t]*${label}:[ \\t]*(.*(?:\\n[ \\t]+\\S.*)*)`, "m").exec(String(answer ?? ""))?.[1];
+  const lines = { rootCause: read("Root cause"), fix: read("Fix"), area: read("Area") };
+  const found = Object.fromEntries(
+    Object.entries(lines)
+      .filter(([, value]) => value)
+      .map(([key, value]) => [key, oneLine(value).slice(0, 200)]),
+  );
+  return Object.keys(found).length > 0 ? found : null;
+}
+
 /** The issue's text comes from SonarQube and the target's code, so it is quoted and marked as data. */
 export function fixPrompt({ issueKey, rule, file, startLine, endLine, message, retryFeedback, reviewFeedback }) {
   const lines = startLine === endLine ? startLine : `${startLine}-${endLine}`;
@@ -58,6 +74,10 @@ export function fixPrompt({ issueKey, rule, file, startLine, endLine, message, r
     "Do not commit, push or switch branches. Nobody can answer questions.",
     "Only read and edit files. You cannot run commands here, also not as a check after an edit: trying to can end",
     "this run and discard your fix. The project's tests are run after you finish.",
+    "When you are done, end your answer with these lines, one per line and nothing after them:",
+    "Root cause: <one line: why the flagged code was there>",
+    "Fix: <one line: what you changed>",
+    "Area: <one line: the part of the project this change covers>",
     ...(retryFeedback
       ? [
           "",
@@ -296,10 +316,12 @@ export function createFixerSteps({
       execute: async () => {
         const done = await committedFix();
         const details = {};
+        let answer = null;
         if (done) {
           await checkout(done.commitSha, state.current.branch);
         } else {
-          const { ok, reason, exit, classification, costUsd, costKnown } = await callTirion();
+          const { ok, reason, exit, classification, costUsd, costKnown, text } = await callTirion();
+          answer = text ?? null;
           const cost = costKnown === false ? { cost_usd: null, cost_unknown: true, budget_counted_usd: costUsd } : { cost_usd: costUsd };
           Object.assign(details, { attempt: state.current.attempt, exit, class: classification, ...cost });
           if (!ok) return discard(reason, details);
@@ -307,7 +329,10 @@ export function createFixerSteps({
         const { files, problem } = await collectPatch(state.current.baseSha);
         details.files = files.length;
         if (problem) return discard(problem, details);
-        return { status: "ok", files, log: { ...details, message: handoff("change ready") } };
+        // The run's own words about the change, so the pull request's description can state them. A run
+        // that said nothing leaves it unset and the description simply omits those lines.
+        const summary = answer ? fixSummary(answer) : null;
+        return { status: "ok", files, ...(summary && { summary }), log: { ...details, message: handoff("change ready") } };
       },
     }),
     defineStep({

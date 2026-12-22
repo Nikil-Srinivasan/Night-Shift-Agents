@@ -67,7 +67,7 @@ Before every fix, `src/core/safety.js` checks all limits. After every step of a 
 | 4 | `run_tests` | Runs `TARGET_TEST_COMMAND` with a time limit | It first restores the tree from base plus the saved patch |
 | 5 | `commit_fix` | Commits only the files in the patch, with the trailer `Night-Shift-Issue: <issueKey>` | If the branch head already has the trailer, it reuses that commit |
 | 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing. If it holds other commits, the fix fails; nothing is overwritten |
-| 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result | It first looks for an open PR with the same head branch and reuses it |
+| 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result: a title that starts with `[Automated]`, and a description with sections for the issue, the change (the root cause and the fix the fix run reported, when it did) and verification | It first looks for an open PR with the same head branch and reuses it |
 | 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
 | 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha`, then deletes the fix branch. A refused merge is tried 3 times, then the PR is closed | It first checks whether the PR is already merged |
 | 9b | `close_pr` | Otherwise: comments with the reason, closes the PR, deletes the fix branch | It skips whatever is already done; the comment carries a hidden marker |
