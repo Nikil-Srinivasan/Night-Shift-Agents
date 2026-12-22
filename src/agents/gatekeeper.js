@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { rememberTry } from "../core/memory.js";
@@ -6,9 +7,11 @@ import { defineStep } from "../core/step.js";
 import { clonePath } from "../tools/git.js";
 import { createGithubClient } from "../tools/github.js";
 import { createSonarClient } from "../tools/sonar.js";
-import { oneLine } from "./fixer.js";
+import { fixPatchPath, oneLine } from "./fixer.js";
 
 const POLL_MS = 15_000;
+const CHANGE_LINES = 10;
+const CHANGE_WIDTH = 160;
 const CONFIRM_SECONDS = 300;
 const MERGE_ATTEMPTS = 3;
 const MERGE_REFUSED = new Set([405, 409, 422]); // Not mergeable, or not at our commit.
@@ -28,8 +31,23 @@ function gateFailure({ gate, failed, problem, pushedSha }) {
 /** Inline code for a name the repository chose: a backtick of its own would end the span early. */
 const code = (text) => `\`${oneLine(text).replaceAll("`", "'")}\``;
 
+/**
+ * The first removed and added lines of a patch, for the log line of the merge, where the morning report
+ * reads them. `change_lines` counts them all, so the report can say how many it does not show.
+ */
+export function changeExcerpt(patch) {
+  const changed = [];
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && /^[-+]/.test(line)) changed.push(line.length > CHANGE_WIDTH ? `${line.slice(0, CHANGE_WIDTH)}…` : line);
+  }
+  return changed.length > 0 ? { change: changed.slice(0, CHANGE_LINES).join("\n"), change_lines: changed.length } : {};
+}
+
 /** The issue's text can contain anything, so it goes in an indented block, where Markdown has no effect. */
-function pullText({ issueKey, rule, severity, file, startLine, message, files = [], round = 1, summary = null }) {
+function pullText({ issueKey, rule, severity, file, startLine, message, files = [], round = 1, summary = null, testerNote = null }) {
   const place = startLine ? `${file}:${startLine}` : file;
   const details = [
     `Issue:    ${issueKey}`,
@@ -72,6 +90,9 @@ function pullText({ issueKey, rule, severity, file, startLine, message, files = 
       "",
       ...details.map((line) => `    ${oneLine(line)}`),
       "",
+      ...(testerNote
+        ? ["### The Tester's check", "", ...testerNote.split("\n").map((line) => `    ${oneLine(line)}`), ""]
+        : []),
       "This is merged automatically if the SonarQube quality gate passes and the review approves it, and closed if either does not.",
     ].join("\n"),
   };
@@ -219,12 +240,15 @@ export function createGatekeeperSteps({
     const { mergeSha, reason } = await merge(state.current);
     if (reason) return { status: "failed", reason, log: { pr: prNumber, reason } };
     await github.deleteBranch(branch, pushedSha);
+    // Only the log line gets the change: the report shows what was merged, from the log alone.
+    const patch = root ? fixPatchPath(root, state.current.issueKey, state.current.round ?? 1) : null;
+    const change = patch && existsSync(patch) ? changeExcerpt(readFileSync(patch, "utf8")) : {};
     return {
       status: "ok",
       outcome: "merged",
       mergeSha,
       confirmDeadlineAt: deadlineIn(CONFIRM_SECONDS),
-      log: { pr: prNumber, sha: mergeSha.slice(0, 12) },
+      log: { pr: prNumber, sha: mergeSha.slice(0, 12), ...change },
     };
   }
 

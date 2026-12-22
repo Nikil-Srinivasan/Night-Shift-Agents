@@ -2,7 +2,7 @@
 
 [![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=Nikil-Srinivasan_Night-Shift-Agents&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Nikil-Srinivasan_Night-Shift-Agents)
 
-A crew of four Omega agents that fixes SonarQube issues in a real codebase while the team sleeps. Tirion writes each fix, the SonarQube Cloud quality gate decides whether it is merged, and a morning report says what happened.
+A crew of five Omega agents that fixes SonarQube issues in a real codebase while the team sleeps. Tirion writes each fix, the SonarQube Cloud quality gate decides whether it is merged, and a morning report says what happened.
 
 Built for the WeMakeDevs Nightshift Hackathon (17–23 Dec 2026): https://www.wemakedevs.org/hackathons/nightshift
 
@@ -18,6 +18,7 @@ The crew does that work overnight, one issue at a time:
 |---|---|
 | **Scout** | Reads the open SonarQube issues, skips those already tried or in files the crew may not change, and picks the most severe, then the smallest. An issue whose fix failed the tests or the quality gate gets one more try, with that feedback |
 | **Fixer** | Makes a clean branch, hands the issue to Tirion, checks the change, runs the target's tests, and commits only if they pass. On a retry, Tirion's prompt includes the failing test output or SonarQube's verdict and the new issues it found |
+| **Tester** | Checks each committed fix the way a manual QA tester would, before any pull request: it runs the changed test file alone, and a fixed set of Day.js smoke scenarios, on the base commit and on the fix, each in a clean worktree, and compares them. A fix fails if a scenario's output changed, a test that passed now fails, or the changed test file runs fewer tests. It writes a short QA note for the pull request; a rejection goes back to the Fixer as feedback for one more try |
 | **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges only when the gate passed **and** the review approved that commit; otherwise it closes the pull request with the reason, and reads the new issues SonarQube found in it, for the retry |
 | **Reviewer** | Reads the pull request — the issue, its description and its diff — and has Tirion judge it, with the answer held to a JSON schema. It posts that review on the pull request, and approves or asks for changes. When it asks for changes the Fixer revises the same branch, the gate is read again and the review looks once more; when no verdict can be produced the pull request is left open for a person |
 | **Reporter** | Writes the morning report from the night's log. Every fact names the log lines it came from |
@@ -27,12 +28,14 @@ The crew does that work overnight, one issue at a time:
 ```mermaid
 flowchart LR
   subgraph Omega["Omega workflow, one run per issue"]
-    Scout --> Fixer --> Gatekeeper --> Reviewer
+    Scout --> Fixer --> Tester --> Gatekeeper --> Reviewer
     Reviewer -->|"asks for changes"| Fixer
   end
   Issues[(SonarQube Cloud issues)] --> Scout
   Fixer <-->|"one issue / one change"| Tirion
   Reviewer <-->|"one pull request / one verdict"| Tirion
+  Tester -->|"same checks on base and fix"| Worktrees[(Clean worktrees)]
+  Tester -.->|"rejected: feedback for one retry"| Scout
   Gatekeeper -->|pull request| Gate{SonarQube quality gate}
   Gate -->|failed or timed out| Close[Close it and record why]
   Reviewer -->|approved| Merge[Merge the pull request]
@@ -43,6 +46,7 @@ flowchart LR
 
 - **Omega** runs the steps, saves a checkpoint after each one, and resumes from it after a crash. The agents' steps are plain code and make no model calls. This is on purpose: what to pick, whether to merge and what to report must be predictable and checkable, so the only judgement left to a model is the fix itself, and SonarQube and the tests check that.
 - **The feedback loop.** SonarQube and the tests do more than say no. When a fix fails, what they said is saved with the issue. Scout then picks it once more, and Tirion gets that feedback in its prompt: the end of the test output, or the gate's failed conditions with the new issues SonarQube found in the pull request. A second failure ends it. A timeout says nothing about the fix, so it gets no retry.
+- **The Tester is deterministic on purpose.** It chooses its checks from the changed files, the SonarQube rule and the project's `package.json`, with no model. Its scenarios are fixed expressions over Day.js with fixed dates, kept as data in `src/agents/tester-scenarios.js`; nothing in them comes from Tirion or from the issue's text, so a fix cannot talk its way past them. It runs everything twice, on the base commit and on the fix, each in a fresh `git worktree` with its dependencies installed, through Omega's `CommandSubagentRunner` and `LocalSandbox` with the test time limit, and then compares the two runs. The same fix gets the same verdict every time. A timeout or a base that cannot run says nothing about the fix, so it rejects the fix without feedback, and the issue gets no retry.
 - **The review loop.** A green gate says the change added no *new* problems; it does not say the change is right. So the Reviewer reads the pull request — the issue, its description, its diff — and answers with a verdict and a review to post. An approving verdict lets the Gatekeeper merge; a review that asks for changes sends the Fixer back to the same branch, and the gate and the review are read again, up to `MAX_REVIEW_ROUNDS` passes. After the last pass, a review that still asks for changes closes the pull request with its own reasons, and the issue gets Scout's single retry. A review that never arrives — a timeout, an answer that missed the schema, no budget — leaves the pull request open and unmerged, and `npm run review` can review it later.
 - **Tirion** is the only part of the crew that uses an AI model, in exactly two places: writing each fix, and reviewing the pull request it wrote. It runs headlessly in a separate clone of the target, with a time limit; the review run is read-only, with the editing tools and the shell denied.
 - **SonarQube Cloud** supplies the issues and has the final say through its quality gate. The crew only reads from it.
@@ -149,8 +153,8 @@ caffeinate -i npm run night
 
 Afterwards, look at:
 
-- `reports/morning-YYYY-MM-DD.md`: the report, named after the date the night started. It opens with a three-line handover: what got done, what went wrong and why, and what needs you first
-- `reports/morning-YYYY-MM-DD.html`: the same night as one self-contained page, with a Needs you box, a timeline of work, planned waits and restarts, and a card per fix
+- `reports/morning-YYYY-MM-DD.md`: the report, named after the date the night started. It opens with a three-line summary: merged against tried, the SonarQube gate on main, and what needs you first. Then come what needs a human, what went wrong grouped by reason, the crashes survived, each merged fix with its PR, its SonarQube issue and the lines it changed, the fixes rejected by the Tester, and the hours worked, waits and spend. Each fix has a "Tested by the Tester" line. Every line names the log lines it comes from
+- `reports/morning-YYYY-MM-DD.html`: the same report as one self-contained page that works offline and prints, with tables, a timeline of work, planned waits and restarts, and a card per fix
 - `runs/night-shift-YYYY-MM-DD.log`: one timestamped line per finished step
 - `state/progress.json`: what a restart continues from (ignored by git)
 
@@ -194,7 +198,7 @@ This starts the real crew against local stand-ins for GitHub, SonarQube and Tiri
 node --test test/resume.test.js
 ```
 
-It uses the real Omega runner with stand-in agents. A second test runs all four real agents against a local stand-in for GitHub, SonarQube and Tirion, kills the night three times just after it changed something on GitHub, and checks that nothing is done or paid for twice:
+It uses the real Omega runner with stand-in agents. Its list of steps includes the Tester's `plan_checks`, `run_on_base`, `run_on_fix` and `compare`. A second test runs all five real agents against a local stand-in for GitHub, SonarQube and Tirion, kills the night three times just after it changed something on GitHub, and checks that nothing is done or paid for twice:
 
 ```bash
 node --test test/crew.test.js

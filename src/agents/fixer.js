@@ -26,9 +26,12 @@ const TEST_FILE = /[._-](test|spec)\.[^/]+$/i;
 const SUPPRESSION =
   /NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|@SuppressWarnings|#\s*noqa|pylint:\s*disable|#pragma warning disable|(istanbul|c8|v8) ignore/i;
 
-const isTest = (file) => TEST_FOLDER.test(file) || TEST_FILE.test(file);
+export const isTest = (file) => TEST_FOLDER.test(file) || TEST_FILE.test(file);
 
 export const oneLine = (text) => text.replaceAll(/\s+/g, " ").trim();
+
+/** Where the fix of an issue is kept as a patch, from its last check until the next night. */
+export const fixPatchPath = (root, issueKey, round = 1) => resolve(root, "state", "fixes", `${issueKey}-r${round}.patch`);
 
 /** The end of what the tests printed, short enough for a prompt: the failures are usually at the end. */
 export function testFeedback({ stdout = "", stderr = "" }) {
@@ -116,7 +119,7 @@ export function createFixerSteps({
   const workdir = dirname(clone);
   const git = createGit(clone);
   const fixFile = (suffix) => resolve(root, "state", "fixes", `${state.current.issueKey}-r${state.current.round ?? 1}${suffix}`);
-  const patchPath = () => fixFile(".patch");
+  const patchPath = () => fixPatchPath(root, state.current.issueKey, state.current.round ?? 1);
 
   /** For example: Fixer handed js:S1481 in src/cart.js to Tirion -> tests passed -> committed */
   function handoff(...outcomes) {

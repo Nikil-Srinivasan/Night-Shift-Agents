@@ -126,6 +126,9 @@ test("a real night ends with a report, here stopped before any fix", async (t) =
   assert.equal(reportDate, nightId);
   const report = readFileSync(join(root, "reports", `morning-${nightId}.md`), "utf8");
   assert.match(report, /Stopped because: `STOP file` \[2\]/);
+  // The report reads the SonarQube project, for its issue links, from the log alone.
+  const [start] = readFileSync(join(root, "runs", `night-shift-${nightId}.log`), "utf8").split("\n");
+  assert.match(start, / event=start night=\S+ dry_run=false project=proj sonar=eu$/);
   assert.match(report, /SonarQube gate on main: `OK` at commit `abc` \[3\]/);
 });
 
@@ -236,14 +239,19 @@ test("each handoff between the agents is logged", async (t) => {
   const crew = fakeCrew({ pick_issue: () => ((picks += 1) === 1 ? { status: "ok", issueKey: "KEY" } : { status: "none" }) });
   await night(tempDir(t), { crew, print: (line) => lines.push(line) });
   const order = lines.map((line) => / (step=\w+|event=handoff from=\w+ to=\w+(?: issue=\w+)?)/.exec(line)?.[1]).filter(Boolean);
-  assert.deepEqual(order.slice(0, 8), [
+  assert.deepEqual(order.slice(0, 13), [
     "step=pick_issue",
     "event=handoff from=scout to=fixer issue=KEY",
     "step=prepare_branch",
     "step=run_tirion",
     "step=run_tests",
     "step=commit_fix",
-    "event=handoff from=fixer to=gatekeeper issue=KEY",
+    "event=handoff from=fixer to=tester issue=KEY",
+    "step=plan_checks",
+    "step=run_on_base",
+    "step=run_on_fix",
+    "step=compare",
+    "event=handoff from=tester to=gatekeeper issue=KEY",
     "step=push_branch",
   ]);
   const ending = order.slice(order.lastIndexOf("step=pick_issue"));

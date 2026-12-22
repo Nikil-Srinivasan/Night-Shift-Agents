@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
+import { changeExcerpt, createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
 import { openMemory, rememberedTries } from "../src/core/memory.js";
 import { issueFromPull } from "../src/core/review.js";
@@ -225,6 +225,29 @@ test("the description states what the fix run said about its own change", async 
     "",
   ]);
   assert.ok(!pull.body.includes("Review round"), "the first round is not a revision of a review");
+});
+
+test("the merge's log line holds the lines the fix changed, for the morning report; without its patch, nothing", async (t) => {
+  const patch = ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", "@@ -1 +1 @@", "-old", "+new", ""].join("\n");
+  const f = setup(t);
+  mkdirSync(join(f.root, "state", "fixes"), { recursive: true });
+  // Round-scoped, as the Fixer writes it: the patch of the round this fix is in.
+  writeFileSync(join(f.root, "state", "fixes", "KEY-1-r1.patch"), patch);
+  await f.run(...TO_GATE);
+  assert.deepEqual((await f.run("merge_pr")).log, { pr: 7, sha: "merge-sha-12", change: "-old\n+new", change_lines: 2 });
+  const bare = setup(t);
+  await bare.run(...TO_GATE);
+  assert.deepEqual((await bare.run("merge_pr")).log, { pr: 7, sha: "merge-sha-12" });
+});
+
+test("the change for the log is the first 10 removed and added lines, without headers or context", () => {
+  const hunk = Array.from({ length: 12 }, (_, index) => `+line ${index}`);
+  const patch = ["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -1,2 +1,13 @@", " same", "--- removed comment", ...hunk, "\\ No newline at end of file"];
+  const { change, change_lines: total } = changeExcerpt(patch.join("\n"));
+  assert.equal(total, 13);
+  assert.deepEqual(change.split("\n"), ["--- removed comment", ...hunk.slice(0, 9)]);
+  assert.equal(changeExcerpt(`@@ -1 +1 @@\n+${"x".repeat(500)}`).change.length, 161);
+  assert.deepEqual(changeExcerpt("diff --git a/b b/b\nGIT binary patch\nliteral 3\n"), {});
 });
 
 test("a failing gate closes the pull request and records the failing conditions", async (t) => {

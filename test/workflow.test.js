@@ -61,10 +61,23 @@ function reviewResults(verdicts = ["approve"]) {
 
 const fix = (crew, handoffs, maxReviewRounds = 2) => fixWorkflow(crew, handoffs, { maxReviewRounds });
 
-const TO_GATE = ["pick_issue", "prepare_branch", "run_tirion", "run_tests", "commit_fix", "push_branch", "open_pr", "wait_for_gate"];
+const TO_GATE = [
+  "pick_issue",
+  "prepare_branch",
+  "run_tirion",
+  "run_tests",
+  "commit_fix",
+  "plan_checks",
+  "run_on_base",
+  "run_on_fix",
+  "compare",
+  "push_branch",
+  "open_pr",
+  "wait_for_gate",
+];
 const REVIEWED = [...TO_GATE, "read_change", "review_change", "post_review"];
-/** One revision round: the same branch, published and reviewed again. */
-const REVISION = ["revise_branch", "run_tirion", "run_tests", "commit_fix", "push_branch", "open_pr", "wait_for_gate", "read_change", "review_change", "post_review"];
+/** One revision round: the same branch, tested and reviewed again. */
+const REVISION = ["revise_branch", "run_tirion", "run_tests", "commit_fix", "plan_checks", "run_on_base", "run_on_fix", "compare", "push_branch", "open_pr", "wait_for_gate", "read_change", "review_change", "post_review"];
 const MERGED = [...REVIEWED, "merge_pr", "confirm_on_main", "record_outcome"];
 
 test("an approving review merges and confirms", async (t) => {
@@ -119,15 +132,18 @@ test("each agent runs in its own workflow, inside the fix workflow, and the fixe
   const agents = fixWorkflow(crew, handoffs).nodes.filter(({ kind }) => kind === "workflow");
   assert.deepEqual(
     agents.map(({ id }) => id),
-    ["scout", "fixer", "gatekeeper", "reviser", "reviewer", "gatekeeper_finish"],
+    ["scout", "fixer", "tester", "gatekeeper", "reviser", "reviewer", "gatekeeper_finish"],
   );
   const inside = (agent) => agents.find(({ id }) => id === agent).config.workflow.nodes.map(({ id }) => id);
   assert.deepEqual(inside("scout"), ["input", "pick_issue", "handoff", "final"]);
   assert.deepEqual(inside("fixer"), ["input", "receive", "prepare_branch", "run_tirion", "run_tests", "commit_fix", "handoff", "final"]);
   assert.deepEqual(inside("reviser"), ["input", "receive_review", "revise_branch", "run_tirion", "run_tests", "commit_fix", "handoff", "final"]);
   assert.deepEqual(inside("reviewer"), ["input", "receive", "read_change", "review_change", "post_review", "handoff", "final"]);
+  assert.deepEqual(inside("tester"), ["input", "receive", "plan_checks", "run_on_base", "run_on_fix", "compare", "handoff", "final"]);
   assert.deepEqual(inside("gatekeeper"), ["input", "receive", "push_branch", "open_pr", "wait_for_gate", "handoff", "close_pr", "record_outcome", "final"]);
   assert.deepEqual(inside("gatekeeper_finish"), ["input", "receive_review", "merge_pr", "confirm_on_main", "close_pr", "leave_open", "record_outcome", "final"]);
+  assert.deepEqual(crewStepIds().slice(5, 9), ["tester:plan_checks", "tester:run_on_base", "tester:run_on_fix", "tester:compare"]);
+  assert.ok(!crewStepIds({ dryRun: true }).some((id) => id.startsWith("tester:")));
   assert.deepEqual(crewStepIds().slice(0, 3), ["scout:pick_issue", "fixer:prepare_branch", "fixer:run_tirion"]);
   assert.ok(!crewStepIds({ dryRun: true }).some((id) => id.startsWith("fixer:")));
   assert.ok(!crewStepIds({ dryRun: true }).some((id) => id.startsWith("reviewer:")));
@@ -154,7 +170,7 @@ async function handoffsOf(t, results, current) {
   return { run, handed };
 }
 
-test("Scout hands the Fixer the issue, the Gatekeeper hands the Reviewer the pull request, and the Reviewer answers", async (t) => {
+test("Scout hands the Fixer the issue, the Fixer hands the Tester its commit, the Tester hands it on, and the Gatekeeper hands the Reviewer the pull request", async (t) => {
   const issue = {
     issueKey: "KEY",
     rule: "javascript:S1481",
@@ -177,13 +193,27 @@ test("Scout hands the Fixer the issue, the Gatekeeper hands the Reviewer the pul
     message: issue.message,
     file: issue.file,
     startLine: issue.startLine,
+    testerNote: "Tester's QA note: passed.",
   };
   const { run, handed } = await handoffsOf(t, results, current);
   assert.equal(run.status, "succeeded");
   assert.deepEqual(handed.fixer, { from: "scout", to: "fixer", status: "ok", issue: { ...issue, retry: false }, pastTries });
   assert.deepEqual(handed.gatekeeper, {
-    from: "fixer",
+    from: "tester",
     to: "gatekeeper",
+    status: "ok",
+    issueKey: "KEY",
+    branch: "nightcrew/KEY",
+    baseSha: null,
+    commitSha: "c0ffee",
+    files: ["src/a.js"],
+    testing: "passed",
+    qaNote: "Tester's QA note: passed.",
+    reason: null,
+  });
+  assert.deepEqual(handed.tester, {
+    from: "fixer",
+    to: "tester",
     status: "ok",
     issueKey: "KEY",
     branch: "nightcrew/KEY",
@@ -215,16 +245,29 @@ test("Scout hands the Fixer the issue, the Gatekeeper hands the Reviewer the pul
 });
 
 test("a failed fix is handed over with its reason, and nothing picked goes straight to the Gatekeeper", async (t) => {
-  const failed = await handoffsOf(t, { run_tests: () => ({ status: "failed", reason: "tests failed (exit 1)" }) });
-  assert.equal(failed.handed.gatekeeper.status, "failed");
-  assert.equal(failed.handed.gatekeeper.tests, "failed");
-  assert.equal(failed.handed.gatekeeper.reason, "tests failed (exit 1)");
-  assert.equal(failed.handed.gatekeeper.commitSha, null);
+  const reason = "tests failed (exit 1)";
+  const failed = await handoffsOf(t, { run_tests: () => ({ status: "failed", reason }) }, { issueKey: "KEY", files: [], reason });
+  assert.equal(failed.handed.tester.status, "failed");
+  assert.equal(failed.handed.tester.tests, "failed");
+  assert.equal(failed.handed.tester.reason, reason);
+  assert.equal(failed.handed.tester.commitSha, null);
+  // The Tester has nothing to test, so it hands the Fixer's reason on, untested.
+  assert.deepEqual(
+    [failed.handed.gatekeeper.status, failed.handed.gatekeeper.testing, failed.handed.gatekeeper.reason, failed.handed.gatekeeper.commitSha],
+    ["failed", "not run", reason, null],
+  );
   assert.equal(failed.handed.reviewer, undefined, "a fix that failed is never reviewed");
   const slow = await handoffsOf(t, { run_tests: () => ({ status: "failed", reason: "tests ran out of time" }) });
-  assert.equal(slow.handed.gatekeeper.tests, "timed out");
+  assert.equal(slow.handed.tester.tests, "timed out");
   const early = await handoffsOf(t, { run_tirion: () => ({ status: "failed", reason: "Tirion changed nothing" }) });
-  assert.equal(early.handed.gatekeeper.tests, "not run");
+  assert.equal(early.handed.tester.tests, "not run");
+
+  const rejected = "rejected by the Tester: scenario x changed";
+  const tested = await handoffsOf(t, { compare: () => ({ status: "failed", reason: rejected }) }, { issueKey: "KEY", files: [], commitSha: "c0ffee", testerNote: "note" });
+  assert.deepEqual(
+    [tested.handed.gatekeeper.status, tested.handed.gatekeeper.testing, tested.handed.gatekeeper.reason, tested.handed.gatekeeper.commitSha, tested.handed.gatekeeper.qaNote],
+    ["failed", "rejected", rejected, null, "note"],
+  );
 
   const none = await handoffsOf(t, { pick_issue: "none" });
   assert.equal(none.handed.fixer, undefined);
@@ -241,7 +284,8 @@ test("a handoff that does not fit its type fails the run before the next agent s
   // The Fixer's handoff names no issue when the fix in progress was lost.
   const lost = await handoffsOf(t, {}, {});
   assert.equal(lost.run.status, "failed");
-  assert.equal(lost.handed.gatekeeper.issueKey, undefined);
+  assert.equal(lost.handed.tester.issueKey, undefined);
+  assert.equal(lost.handed.gatekeeper, undefined);
 });
 
 test("a resume from any saved checkpoint runs only the steps after it", async (t) => {

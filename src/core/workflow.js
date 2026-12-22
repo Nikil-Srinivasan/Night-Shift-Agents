@@ -48,7 +48,18 @@ const REVIEWER_ROUTES = [
   ["handoff", "final"],
 ];
 
-// The Gatekeeper gets either a fix to publish or nothing; a passing gate is handed to the Reviewer.
+// The Tester checks only a fix the Fixer committed; either way it hands the Gatekeeper what it found.
+const TESTER_ROUTES = [
+  ["receive", "plan_checks", "handoff"],
+  ["plan_checks", "run_on_base", "handoff"],
+  ["run_on_base", "run_on_fix", "handoff"],
+  ["run_on_fix", "compare", "handoff"],
+  ["compare", "handoff"],
+  ["handoff", "final"],
+];
+
+// The Gatekeeper gets either a fix to publish or nothing; a passing gate is handed to the Reviewer, and
+// either way it records how the try ended.
 const GATEKEEPER_ROUTES = [
   ["receive", "push_branch", "record_outcome"],
   ["push_branch", "open_pr", "record_outcome"],
@@ -101,6 +112,7 @@ const REPORT_ROUTES = [
 const DRY_RUN_REPORT_ROUTES = [["write_report", "final"]];
 
 const HANDOFF_NODES = new Set(["receive", "handoff", "receive_review"]);
+const NOT_IN_DRY_RUN = new Set(["fixer", "tester"]);
 
 /**
  * One workflow from its routes. A crew step is called with no input. A handoff step's input is the output
@@ -137,6 +149,7 @@ const nodesOf = (steps, handoffs = {}) => new Map([...steps.map((step) => [step.
 const agentRoutes = ({ dryRun }) => ({
   scout: SCOUT_ROUTES,
   fixer: FIXER_ROUTES,
+  tester: TESTER_ROUTES,
   gatekeeper: dryRun ? DRY_RUN_GATEKEEPER_ROUTES : GATEKEEPER_ROUTES,
   // A dry run clones nothing and calls no model, so neither the Reviewer nor a revision round exists in it.
   ...(dryRun ? {} : { reviewer: REVIEWER_ROUTES, reviser: REVISER_ROUTES }),
@@ -144,9 +157,9 @@ const agentRoutes = ({ dryRun }) => ({
 
 /** The crew steps of the fix workflow, as Omega names them inside the agents' workflows, such as `fixer:run_tests`. */
 export function crewStepIds({ dryRun = false } = {}) {
-  // A dry run has no fixer: it clones nothing and calls no model.
+  // A dry run has no fixer and no tester: it clones nothing and calls no model.
   const used = Object.entries(agentRoutes({ dryRun }))
-    .filter(([agent, routes]) => routes && (!dryRun || agent !== "fixer"))
+    .filter(([agent, routes]) => routes && (!dryRun || !NOT_IN_DRY_RUN.has(agent)))
     .flatMap(([agent, routes]) =>
       routes.map(([node]) => node).filter((node) => !HANDOFF_NODES.has(node)).map((node) => `${agent}:${node}`),
     );
@@ -156,9 +169,9 @@ export function crewStepIds({ dryRun = false } = {}) {
 }
 
 /**
- * Fixes one issue: Scout, Fixer and Gatekeeper each run as their own workflow, and each hands the next a
- * typed object (see handoff.js). Scout's handoff goes to the Fixer when it picked an issue, else to the
- * Gatekeeper, which then only records that.
+ * Fixes one issue: Scout, Fixer, Tester and Gatekeeper each run as their own workflow, and each hands the
+ * next a typed object (see handoff.js). Scout's handoff goes to the Fixer when it picked an issue, else to
+ * the Gatekeeper, which then only records that.
  */
 /**
  * Fixes one issue: Scout, Fixer, Reviewer and Gatekeeper each run as their own workflow, and each hands
@@ -181,6 +194,7 @@ export function fixWorkflow(crew, handoffs, { dryRun = false, maxReviewRounds = 
       .workflow;
   }
   const fixer = node("fixer", "Fixer", "fixer", ends("fixer"));
+  const tester = node("tester", "Tester", "tester", ends("tester"));
   const reviser = node("reviser", "Fixer, revising", "fixer", {
     receive_review: handoffs.fixer.receiveReview,
     handoff: handoffs.fixer.send,
@@ -197,17 +211,18 @@ export function fixWorkflow(crew, handoffs, { dryRun = false, maxReviewRounds = 
   return defineWorkflow({
     id: "fix-one-issue",
     name: "Fix one issue",
-    steps: [inputStep("input"), scout, fixer, gatekeeper, reviser, reviewer, finish, outputStep("final")],
+    steps: [inputStep("input"), scout, fixer, tester, gatekeeper, reviser, reviewer, finish, outputStep("final")],
     edges: [
       workflowEdge("input", "scout"),
       workflowEdge("scout", "fixer", { kind: "branch", condition: { path: "output.status", equals: "ok" } }),
       workflowEdge("scout", "gatekeeper", { kind: "fallback" }),
-      workflowEdge("fixer", "gatekeeper"),
+      workflowEdge("fixer", "tester"),
+      // A revision round is checked the same way, then published again, and the gate read on its new commit.
+      workflowEdge("reviser", "tester"),
+      workflowEdge("tester", "gatekeeper"),
       // The publishing phase has two endings that both report "ok": its own handoff names the one it took.
       workflowEdge("gatekeeper", "reviewer", { kind: "branch", condition: { path: "output.to", equals: "reviewer" } }),
       workflowEdge("gatekeeper", "final", { kind: "fallback" }),
-      // A revision round is published again, and the gate is read again on its new commit.
-      workflowEdge("reviser", "gatekeeper"),
       workflowLoopEdge("reviewer", "reviser", {
         until: { path: "output.route", equals: "done" },
         maxPasses: maxReviewRounds,

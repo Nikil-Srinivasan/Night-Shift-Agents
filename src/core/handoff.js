@@ -54,10 +54,10 @@ export const NOTHING_HANDOFF = object({
   issue: { type: "null" },
 });
 
-/** Fixer -> Gatekeeper: the tested commit to publish, or why there is none. */
+/** Fixer -> Tester: the commit whose tests passed, or why there is none. */
 export const FIX_HANDOFF = object({
   from: exactly("fixer"),
-  to: exactly("gatekeeper"),
+  to: exactly("tester"),
   status: { enum: ["ok", "failed"] },
   issueKey: text,
   branch: optional("string"),
@@ -105,6 +105,21 @@ export const REVIEW_HANDOFF = object({
   commitSha: optional("string"),
   reason: optional("string"),
   summary: optional("string"),
+});
+
+/** Tester -> Gatekeeper: the commit the Tester passed, with its QA note, or why there is none. */
+export const TEST_HANDOFF = object({
+  from: exactly("tester"),
+  to: exactly("gatekeeper"),
+  status: { enum: ["ok", "failed"] },
+  issueKey: text,
+  branch: optional("string"),
+  baseSha: optional("string"),
+  commitSha: optional("string"),
+  files: { type: "array", items: text },
+  testing: { enum: ["passed", "rejected", "not run"] },
+  qaNote: optional("string"),
+  reason: optional("string"),
 });
 
 /** A sending step gets the result of the step before it, as Omega gives it: `{ name, content, ... }`. */
@@ -158,14 +173,14 @@ export function createHandoffs(state) {
       }),
       send: defineStep({
         name: "fixer_handoff",
-        description: "Hand the tested commit, or why there is none, to the Gatekeeper.",
+        description: "Hand the commit whose tests passed, or why there is none, to the Tester.",
         inputSchema: RESULT,
         execute: ({ name, content: result }) => {
           const fix = state.current ?? {};
           const ok = result.status === "ok";
           return {
             from: "fixer",
-            to: "gatekeeper",
+            to: "tester",
             status: ok ? "ok" : "failed",
             issueKey: fix.issueKey,
             branch: fix.branch ?? null,
@@ -178,10 +193,49 @@ export function createHandoffs(state) {
         },
       }),
     },
+    tester: {
+      receive: defineStep({
+        name: "tester_receive",
+        description: "Take the fix from the Fixer, or the handoffs Omega collects when a revision round enters over both edges.",
+        // A revision round re-enters the Tester over the Fixer's edge again, so this can be a list of handoffs.
+        inputSchema: {
+          anyOf: [FIX_HANDOFF, { type: "object", required: ["inputs"], properties: { inputs: { type: "array" } } }],
+        },
+        execute: (input = {}) => {
+          const handed = Array.isArray(input.inputs) ? (input.inputs.findLast((one) => one?.issueKey) ?? input.inputs.at(-1)) : input;
+          return received(handed);
+        },
+      }),
+      send: defineStep({
+        name: "tester_handoff",
+        description: "Hand the fix the Tester passed, with its QA note, or why there is none, to the Gatekeeper.",
+        inputSchema: RESULT,
+        execute: ({ content: result }) => {
+          const fix = state.current ?? {};
+          // Straight from `receive`, the Fixer had nothing to test; else the result is the Tester's verdict.
+          let testing = result.status === "ok" ? "passed" : "rejected";
+          if (result.from === "fixer") testing = "not run";
+          const ok = testing === "passed";
+          return {
+            from: "tester",
+            to: "gatekeeper",
+            status: ok ? "ok" : "failed",
+            issueKey: fix.issueKey,
+            branch: fix.branch ?? null,
+            baseSha: fix.baseSha ?? null,
+            commitSha: (ok && fix.commitSha) || null,
+            files: fix.files ?? [],
+            testing,
+            qaNote: fix.testerNote ?? null,
+            reason: ok ? null : (result.reason ?? fix.reason ?? null),
+          };
+        },
+      }),
+    },
     gatekeeper: {
       receive: defineStep({
         name: "gatekeeper_receive",
-        description: "Take the fix from the Fixer, or nothing from Scout.",
+        description: "Take the fix the Tester passed, or nothing from Scout.",
         // One handoff, or the several Omega collects from this node's incoming edges when a revision
         // round re-enters the phase over both of them.
         inputSchema: { type: "object" },

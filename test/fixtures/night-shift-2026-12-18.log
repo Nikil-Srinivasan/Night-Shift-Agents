@@ -1,8 +1,8 @@
-2026-12-18T22:00:00.000Z seq=1 event=start night=2026-12-18 dry_run=false
+2026-12-18T22:00:00.000Z seq=1 event=start night=2026-12-18 dry_run=false project=owner_shop sonar=eu
 2026-12-18T22:00:05.000Z seq=2 agent=scout step=pick_issue issue=AY-1 status=ok rule=js:S1481 severity=LOW effort=5min file=src/cart.js line=12 candidates=5 skipped=0 ms=900
 2026-12-18T22:10:00.000Z seq=3 agent=gatekeeper step=open_pr issue=AY-1 status=ok pr=7 url=https://github.com/owner/shop/pull/7 reused=false ms=800
 2026-12-18T22:15:00.000Z seq=4 agent=gatekeeper step=wait_for_gate issue=AY-1 status=ok pr=7 gate=OK polls=20 ms=300000
-2026-12-18T22:15:10.000Z seq=5 agent=gatekeeper step=merge_pr issue=AY-1 status=ok pr=7 sha=aaaaaaaaaaaa ms=1200
+2026-12-18T22:15:10.000Z seq=5 agent=gatekeeper step=merge_pr issue=AY-1 status=ok pr=7 sha=aaaaaaaaaaaa change="-  const unused = items.length;\n+  return items;" change_lines=2 ms=1200
 2026-12-18T22:18:00.000Z seq=6 agent=gatekeeper step=confirm_on_main issue=AY-1 status=ok issue_status=fixed polls=11 ms=160000
 2026-12-18T22:18:01.000Z seq=7 agent=gatekeeper step=record_outcome issue=AY-1 status=ok outcome=merged pr=7 spent_usd=0.31 ms=0
 2026-12-18T22:19:00.000Z seq=8 agent=scout step=pick_issue issue=AY-2 status=ok rule=js:S3776 severity=HIGH effort=1h file="src/my cart.js" line=40 candidates=4 skipped=1 ms=850
