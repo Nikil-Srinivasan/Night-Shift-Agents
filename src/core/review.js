@@ -105,6 +105,77 @@ export function issueFromPull(pull) {
   };
 }
 
+/** The Tester's verdict as the pull request's description records it, in lower case, or null. */
+export const testerVerdictOf = (pull) => /Tester's QA note:\s*([\w-]+)/.exec(String(pull?.body ?? ""))?.[1]?.toLowerCase() ?? null;
+
+/** The files a change touches, from the diff's own headers. */
+export const filesInDiff = (diff) =>
+  [...new Set([...String(diff ?? "").matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map(([, file]) => file.trim()))];
+
+/** The files the description says it changed, from the record `pullText` writes into it. */
+export const filesInDescription = (pull) =>
+  (/^\s*Changed:\s*(.*)$/m.exec(String(pull?.body ?? ""))?.[1] ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter(Boolean);
+
+/**
+ * Why this change may not be reviewed, or null. The Tester's check has to have run and passed — recorded in
+ * the description, or in the fix the night is working on — and the description has to describe this change:
+ * the branch's issue, and the files the diff touches. When it does not, the crew posts the reason as a
+ * comment instead of a verdict, and the pull request stays open for a person.
+ */
+export function reviewBlocked({ pull, diff, fix = {}, issueKey = null }) {
+  const recorded = testerVerdictOf(pull);
+  if (recorded !== "passed" && !fix.testerNote) {
+    return {
+      heading: "### The Tester's check has not passed",
+      reason: recorded ? `the Tester's QA check is recorded as "${recorded}"` : "no Tester's QA check is recorded",
+      lines: [
+        "the Tester checks a fix before the review does (plan_checks, run_on_base, run_on_fix, compare), and it has not passed this commit",
+        "nothing was reviewed, and the change is left for a person to look at",
+      ],
+    };
+  }
+  const problems = [];
+  const key = fix.issueKey ?? issueKey;
+  if (key && pull?.head?.ref && !String(pull.head.ref).endsWith(key)) {
+    problems.push(`the branch is \`${pull.head.ref}\`, which does not name the issue \`${key}\``);
+  }
+  const issue = issueFromPull(pull);
+  if (!issue.rule || !issue.file) problems.push("it names no rule or place for the issue");
+  const changed = filesInDiff(diff);
+  const described = filesInDescription(pull);
+  const missing = changed.filter((file) => !described.includes(file));
+  if (changed.length > 0 && missing.length > 0) {
+    problems.push(`the change touches ${missing.map((file) => `\`${file}\``).join(", ")}, which it does not list as changed`);
+  }
+  if (issue.file && changed.length > 0 && !changed.includes(issue.file)) {
+    problems.push(`it says the issue is in \`${issue.file}\`, and the change touches ${changed.map((file) => `\`${file}\``).join(", ")}`);
+  }
+  if (problems.length === 0) return null;
+  return {
+    heading: "### The description does not describe this change",
+    reason: `the description does not describe this change: ${problems.join("; ")}`,
+    lines: [...problems, "nothing was reviewed until the description describes this change"],
+  };
+}
+
+/** The hidden marker a "not reviewed yet" notice carries, so it is posted once per commit. */
+export const blockedMarkerFor = (commitSha) => `<!-- tech-debt-night-crew review-blocked ${String(commitSha).slice(0, 12)} -->`;
+
+/**
+ * Posts, once per commit, why a change was not reviewed: a comment on the pull request, so a person sees it
+ * there rather than only in the night's log. It is not a review — nothing merges on it.
+ */
+export async function postReviewBlocked({ github, prNumber, commitSha, heading, lines }) {
+  const marker = blockedMarkerFor(commitSha);
+  if (await github.hasMarker(prNumber, marker)) return "already posted";
+  const body = ["## Decision: Fix required", "", REVIEW_NOTE, "", heading, "", ...lines.map((line) => `- ${line}`), "", marker].join("\n");
+  await github.commentOnce(prNumber, body);
+  return "comment";
+}
+
 /**
  * Posts one review: a real APPROVE or REQUEST_CHANGES with a second account's token, the same text as a
  * single comment without one, and nothing at all when this commit already carries this round's review.
@@ -171,6 +242,9 @@ export function reviewPrompt({ issue, pull, diff, round, previous = null }) {
     "",
     "### What must change",
     "- one line per change the fix must make; leave this section out when you approve",
+    "",
+    "The description is part of what you judge: if it does not describe this change — the issue it names, or",
+    "the files it says are changed — say so plainly and ask for changes until it does.",
     "",
     "The crew prints the decision line (Approved or Fix required) above your headings from the verdict you",
     "give, so never write it yourself. One line per bullet, no paragraph longer than one sentence, and the",

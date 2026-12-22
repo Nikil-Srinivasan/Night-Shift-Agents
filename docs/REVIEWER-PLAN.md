@@ -247,6 +247,14 @@ review round is in progress.
   judgement of *this* issue only, and for the comment in one shape: `### What I checked`,
   `### What I found`, and `### What must change` when it asks for changes, one line per bullet and under
   1,200 characters, so a review reads as a short structured note rather than as prose.
+- **The Tester's check gates the review, and the description has to describe the change.** `read_change`
+  asks no model and posts one comment when the pull request records no passing Tester's QA note (and the fix
+  in the state carries none), or when the description does not describe this change — the issue the branch
+  names, the files the diff touches. The comment carries `## Decision: Fix required`, the automated-review
+  line, the reason, and a hidden `review-blocked` marker, so it is posted once per commit; the reviewer then
+  hands the Gatekeeper `verdict: "unavailable"`, which leaves the pull request open. The standalone pass
+  (`npm run review`) applies the same gate, and the prompt also asks the model to say so when the description
+  does not match the change it read.
 - **Failure semantics:** a `status: "failed"` from `read_change` or `post_review` routes to the
   reviewer's `handoff` with `verdict: "unavailable"`, `route: "done"`. A stale pull request or an
   unreachable model therefore leaves the pull request **open and unmerged**, never merged blind.
@@ -613,4 +621,5 @@ for a reason the first draft could not see. The last row is a change asked for a
 | 9 | the finishing phase's edges | `merge_pr → confirm_on_main` is a branch on the step's own status, with `merge_pr → close_pr` as its fallback | a plain edge is always taken, so a refused merge would have gone on to confirm a merge that never happened |
 | 10 | the publishing phase routes on the handoff it receives | it route on the handoff when there is one — including the `{ inputs: [...] }` Omega collects when a node has two incoming edges — and on the fix in the state when there is none | a loop re-enters the phase over both the Fixer and the reviser, so the input is a list of handoffs there, and the fix itself is in the state wherever its steps read it |
 | 11 | the comment is the Markdown the model wrote | the posted review opens with `## Decision: Approved` or `## Decision: Fix required`, which `postReview` takes from the verdict, above a line saying the review is automated and by the Night Shift reviewer agent, and then the model's `### What I checked` / `### What I found` / `### What must change`; a pull request is opened with an `[Automated] ` prefix in its title | a review has to show its decision at a glance and stay readable as bullets, a decision derived from the verdict cannot disagree with the merge that followed it, and neither the review nor the pull request should read as a person's own |
+| 12 | the Reviewer reviews whatever the gate passed | it first requires a passing Tester's QA check for that commit and a description that describes the change, posts the reason as a comment when either fails (once per commit, with a `review-blocked` marker), and reviews nothing until they hold | the Tester was added after this plan was built, and a review of a change whose description says nothing about it, or that never passed QA, is a worse gate than no review; asked for after the build |
 
