@@ -29,20 +29,36 @@ session (the work is on the `reviewer-agent` branch).
 - `node --test test/review.test.js` — 13 of 13. `node --test test/reviewer.test.js` — 13 of 13.
 - `test/agents|config|preflight|safety|gatekeeper|fixer|index.test.js` pass.
 
-## Not verified, and failing
+## Verified end to end
 
-- `test/crew.test.js` — the five-agent night. It fails at
-  `assert.deepEqual(ends, ["SIGKILL", "SIGKILL", "SIGKILL", 0])`: the second run finishes cleanly
-  instead of being killed, so the demo's later crash points are never reached.
-- `test/demo.test.js` — the same cause.
-- What has been fixed so far: the stand-in Tirion ran a *fix* scenario for a review prompt. It now
-  answers a review prompt with the verdict schema unless the scenario is named `review-…`, and a
-  scenario ending in `-asks` asks for changes once.
-- Next diagnostic step: run `npm run demo:plug-pull` and read the log lines it prints — in particular
-  the line for `review_change` (a fault line carries no `status=`) and the `event=stop reason=` line —
-  to see why the night stops early in the second run.
-- `test/resume.test.js` — 17 of its cases fail on `/mnt/c` because `crashDuring` spawns each child with
-  a hardcoded 30-second limit; on the WSL filesystem they are expected to pass.
+- `node --test test/crew.test.js` — passes: the five real agents, killed three times during the night, do
+  nothing twice.
+- `node --test test/demo.test.js` — passes: the plug-pull demo, killed right after the pull request is
+  opened and again right after one is merged.
+- `npm run demo:plug-pull` ends with `nothing done twice: 2 PRs, 2 merges, 4 Tirion calls` — one Tirion
+  run per fix, and one more per reviewed pull request.
+- `test/workflow.test.js` 16/16 (including the loop, the round ceiling and a resume inside round 2),
+  `test/review.test.js` 13/13, `test/reviewer.test.js` 13/13, and the agents, config, preflight, safety,
+  gatekeeper, fixer and index suites pass.
+
+## Fixed on the way, worth knowing
+
+- `test/crew-child.js` overrode the Fixer's and Gatekeeper's stand-ins but not the Reviewer's, so the
+  night's reviews ran the *real* Tirion binary. It now hands the caller's `tirion` to the Reviewer too.
+- `test/fake-tirion.js` ran a *fix* scenario for a review prompt (its `marks` regex matched nothing and
+  threw). A review prompt now answers with the verdict schema unless the scenario is named `review-…`.
+- The demo's first plug used to fire in the middle of `run_tirion`. A fix killed there is charged its
+  whole allowance, and the review is drawn from that same allowance, so the fix had nothing left for the
+  review and its pull request was left open — the design working, but not what the demo illustrates. The
+  plug now fires right after the pull request is opened, which leaves the fix's cost recorded and its
+  review affordable.
+- `test/demo.test.js` raised its `spawnSync` limit to ten minutes: the demo is about ten seconds on a
+  fast filesystem and about four minutes here.
+
+## Still failing here, environmental
+
+- `test/resume.test.js` — 17 of its cases fail on `/mnt/c` because `crashDuring` spawns each child with a
+  hardcoded 30-second limit; on the WSL filesystem they are expected to pass.
 
 ## Next steps
 

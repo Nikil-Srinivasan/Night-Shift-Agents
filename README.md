@@ -186,7 +186,7 @@ It writes `runs/review-YYYY-MM-DD.log` and `state/review.json`, never the night'
 npm run demo:plug-pull
 ```
 
-This starts the real crew against local stand-ins for GitHub, SonarQube and Tirion (`test/fake-services.js` and `test/fake-tirion.js`) with two issues to fix, and prints each step as it finishes. It kills the crew with `SIGKILL` in the middle of `run_tirion`, and again right after GitHub merged the first pull request but before the crew heard back. It restarts the crew each time. At the end it prints the `event=resume` lines from the log, then `nothing done twice: 2 PRs, 2 merges, 5 Tirion calls`. Each fix costs one Tirion run and each reviewed pull request one more; the fifth is the fix run the plug cut off, which never finished and so runs again. It takes about 10 seconds, and the throwaway repo, log and morning report stay in the folder it names.
+This starts the real crew against local stand-ins for GitHub, SonarQube and Tirion (`test/fake-services.js` and `test/fake-tirion.js`) with two issues to fix, and prints each step as it finishes. It kills the crew with `SIGKILL` right after GitHub opened the first pull request, and again right after it merged one, before the crew heard back. It restarts the crew each time. At the end it prints the `event=resume` lines from the log, then `nothing done twice: 2 PRs, 2 merges, 4 Tirion calls` — one Tirion run per fix, and one more per reviewed pull request, none of them paid for twice. It takes about ten seconds on a fast filesystem, and the throwaway repo, log and morning report stay in the folder it names.
 
 **Automated.** This kills a real process with `SIGKILL` inside every step, restarts it, and checks that only the interrupted step runs again:
 
