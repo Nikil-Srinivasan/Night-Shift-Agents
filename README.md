@@ -19,7 +19,8 @@ The crew does that work overnight, one issue at a time:
 | **Scout** | Reads the open SonarQube issues, skips those already tried or in files the crew may not change, and picks the most severe, then the smallest. An issue whose fix failed the tests or the quality gate gets one more try, with that feedback |
 | **Fixer** | Makes a clean branch, hands the issue to Tirion, checks the change, runs the target's tests, and commits only if they pass. On a retry, Tirion's prompt includes the failing test output or SonarQube's verdict and the new issues it found |
 | **Tester** | Checks each committed fix the way a manual QA tester would, before any pull request: it runs the changed test file alone, and a fixed set of Day.js smoke scenarios, on the base commit and on the fix, each in a clean worktree, and compares them. A fix fails if a scenario's output changed, a test that passed now fails, or the changed test file runs fewer tests. It writes a short QA note for the pull request; a rejection goes back to the Fixer as feedback for one more try |
-| **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges on a pass; otherwise it closes the pull request, records why, and reads the new issues SonarQube found in it, for the retry |
+| **Gatekeeper** | Pushes the branch, opens a pull request, and waits for the quality gate. It merges only when the gate passed **and** the review approved that commit; otherwise it closes the pull request with the reason, and reads the new issues SonarQube found in it, for the retry |
+| **Reviewer** | Reads the pull request — the issue, its description and its diff — and has Tirion judge it, with the answer held to a JSON schema. It posts that review on the pull request, and approves or asks for changes. When it asks for changes the Fixer revises the same branch, the gate is read again and the review looks once more; when no verdict can be produced the pull request is left open for a person |
 | **Reporter** | Writes the morning report from the night's log. Every fact names the log lines it came from |
 
 ## Architecture
@@ -27,15 +28,18 @@ The crew does that work overnight, one issue at a time:
 ```mermaid
 flowchart LR
   subgraph Omega["Omega workflow, one run per issue"]
-    Scout --> Fixer --> Tester --> Gatekeeper
+    Scout --> Fixer --> Tester --> Gatekeeper --> Reviewer
+    Reviewer -->|"asks for changes"| Fixer
   end
   Issues[(SonarQube Cloud issues)] --> Scout
   Fixer <-->|"one issue / one change"| Tirion
+  Reviewer <-->|"one pull request / one verdict"| Tirion
   Tester -->|"same checks on base and fix"| Worktrees[(Clean worktrees)]
   Tester -.->|"rejected: feedback for one retry"| Scout
   Gatekeeper -->|pull request| Gate{SonarQube quality gate}
-  Gate -->|passed| Merge[Merge the pull request]
   Gate -->|failed or timed out| Close[Close it and record why]
+  Reviewer -->|approved| Merge[Merge the pull request]
+  Reviewer -->|no verdict| Open[Leave it open for you]
   Omega --> State[(state/ and runs/)]
   State --> Reporter --> Report[Morning report]
 ```
@@ -43,7 +47,8 @@ flowchart LR
 - **Omega** runs the steps, saves a checkpoint after each one, and resumes from it after a crash. The agents' steps are plain code and make no model calls. This is on purpose: what to pick, whether to merge and what to report must be predictable and checkable, so the only judgement left to a model is the fix itself, and SonarQube and the tests check that.
 - **The feedback loop.** SonarQube and the tests do more than say no. When a fix fails, what they said is saved with the issue. Scout then picks it once more, and Tirion gets that feedback in its prompt: the end of the test output, or the gate's failed conditions with the new issues SonarQube found in the pull request. A second failure ends it. A timeout says nothing about the fix, so it gets no retry.
 - **The Tester is deterministic on purpose.** It chooses its checks from the changed files, the SonarQube rule and the project's `package.json`, with no model. Its scenarios are fixed expressions over Day.js with fixed dates, kept as data in `src/agents/tester-scenarios.js`; nothing in them comes from Tirion or from the issue's text, so a fix cannot talk its way past them. It runs everything twice, on the base commit and on the fix, each in a fresh `git worktree` with its dependencies installed, through Omega's `CommandSubagentRunner` and `LocalSandbox` with the test time limit, and then compares the two runs. The same fix gets the same verdict every time. A timeout or a base that cannot run says nothing about the fix, so it rejects the fix without feedback, and the issue gets no retry.
-- **Tirion** is the only part of the crew that uses an AI model. It runs headlessly in a separate clone of the target, with a time limit.
+- **The review loop.** A green gate says the change added no *new* problems; it does not say the change is right. So the Reviewer reads the pull request — the issue, its description, its diff — and answers with a verdict and a review to post. An approving verdict lets the Gatekeeper merge; a review that asks for changes sends the Fixer back to the same branch, and the gate and the review are read again, up to `MAX_REVIEW_ROUNDS` passes. After the last pass, a review that still asks for changes closes the pull request with its own reasons, and the issue gets Scout's single retry. A review that never arrives — a timeout, an answer that missed the schema, no budget — leaves the pull request open and unmerged, and `npm run review` can review it later.
+- **Tirion** is the only part of the crew that uses an AI model, in exactly two places: writing each fix, and reviewing the pull request it wrote. It runs headlessly in a separate clone of the target, with a time limit; the review run is read-only, with the editing tools and the shell denied.
 - **SonarQube Cloud** supplies the issues and has the final say through its quality gate. The crew only reads from it.
 
 The full design is in [docs/PLAN.md](docs/PLAN.md).
@@ -78,6 +83,8 @@ Then fill in `.env`. Git ignores it; never commit it.
 | `DISCORD_WEBHOOK_URL` | Optional: also posts a digest of the report to Discord: headline numbers, the handover, every PR and the gate on main |
 | `TIRION_SETTINGS` | Optional: a Tirion settings file to use instead of your own, such as `local-model.toml` |
 
+`REVIEW_GITHUB_TOKEN` is optional: a second account's token, used only to submit the review. GitHub refuses an approval from the account that opened the pull request, so without it the review is posted as a comment and the merge is what shows the verdict. With it, every pull request carries a real approve or request-changes review, and the target's branch protection can require it. `npm run night -- --check` warns when the second token belongs to the crew's own account.
+
 Optional limits, with their defaults:
 
 | Setting | Default |
@@ -88,6 +95,9 @@ Optional limits, with their defaults:
 | `MAX_NIGHT_HOURS` | 8 (a fix in progress is allowed to finish) |
 | `TIRION_TIMEOUT_SECONDS` / `TEST_TIMEOUT_SECONDS` / `GATE_TIMEOUT_SECONDS` | 900 / 600 / 900 |
 | `MAX_CHANGED_FILES` / `MAX_CHANGED_LINES` | 5 / 200 |
+| `MAX_REVIEW_ROUNDS` | 2 (1 to 5). The most review passes for one fix, so 2 means one revision |
+| `MAX_REVIEWS_PER_RUN` | 5. The most pull requests one `npm run review` pass works on |
+| `REVIEW_BUDGET_USD` / `REVIEW_TIMEOUT_SECONDS` | 0.5 / 300. One review run, drawn from the fix's own `FIX_BUDGET_USD` allowance |
 
 ## Run it
 
@@ -161,6 +171,17 @@ rm STOP
 caffeinate -i npm run night
 ```
 
+### 4. The morning after
+
+A pull request the night could not review stays open and unmerged. This reviews those, and merges one only when its verdict approves and its gate passed. It never closes a pull request.
+
+```bash
+npm run review -- --check   # the same setup checks, changing nothing
+npm run review              # reviews up to MAX_REVIEWS_PER_RUN of the crew's open pull requests
+```
+
+It writes `runs/review-YYYY-MM-DD.log` and `state/review.json`, never the night's `state/progress.json`, and exits 1 when a review could not be produced, so a cron can retry.
+
 ## Pull-the-plug test
 
 **Watch it, no accounts needed.**
@@ -169,7 +190,7 @@ caffeinate -i npm run night
 npm run demo:plug-pull
 ```
 
-This starts the real crew against local stand-ins for GitHub, SonarQube and Tirion (`test/fake-services.js` and `test/fake-tirion.js`) with two issues to fix, and prints each step as it finishes. It kills the crew with `SIGKILL` in the middle of `run_tirion`, and again right after GitHub merged the first pull request but before the crew heard back. It restarts the crew each time. At the end it prints the `event=resume` lines from the log, then `nothing done twice: 2 PRs, 2 merges, 3 Tirion calls`. The third Tirion call is the run the plug cut off, which never finished and so runs again. It takes about 10 seconds, and the throwaway repo, log and morning report stay in the folder it names.
+This starts the real crew against local stand-ins for GitHub, SonarQube and Tirion (`test/fake-services.js` and `test/fake-tirion.js`) with two issues to fix, and prints each step as it finishes. It kills the crew with `SIGKILL` right after GitHub opened the first pull request, and again right after it merged one, before the crew heard back. It restarts the crew each time. At the end it prints the `event=resume` lines from the log, then `nothing done twice: 2 PRs, 2 merges, 4 Tirion calls` — one Tirion run per fix, and one more per reviewed pull request, none of them paid for twice. It takes about ten seconds on a fast filesystem, and the throwaway repo, log and morning report stay in the folder it names.
 
 **Automated.** This kills a real process with `SIGKILL` inside every step, restarts it, and checks that only the interrupted step runs again:
 
@@ -196,7 +217,9 @@ The log shows where it continued, for example `resumed at step run_tests of issu
 ## Safety
 
 - The crew pushes only to `nightcrew/<issue-key>` branches. Its git wrapper refuses every other push.
-- Code reaches the target's main branch only by merging a pull request whose quality gate passed.
+- Code reaches the target's main branch only by merging a pull request whose quality gate passed **and** whose review approved that exact commit. `merge_pr` refuses any other merge, and the approval must name the commit the pull request is at.
+- A review that cannot be produced — no budget, a timeout, an answer that missed its schema — leaves the pull request open for you rather than merged blind. The night carries on; `npm run review` looks at it later.
+- The review run is read-only: Tirion gets no editing tool and no shell, and neither token is ever placed in its environment.
 - The SonarQube client can only read. It cannot accept, resolve or reassign an issue.
 - Nothing waits for a person. If Tirion would need to ask for permission, that fix fails.
 - Changes that are too large, delete tests, suppress a rule, or touch CI or `.env` files are rejected.

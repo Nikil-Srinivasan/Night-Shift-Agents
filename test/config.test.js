@@ -24,6 +24,10 @@ test("without a .env file, limits use the plan's defaults and every setting is m
     gateTimeoutSeconds: 900,
     maxChangedFiles: 5,
     maxChangedLines: 200,
+    maxReviewRounds: 2,
+    maxReviewsPerRun: 5,
+    reviewBudgetUsd: 0.5,
+    reviewTimeoutSeconds: 300,
   });
   assert.equal(config.missing.length, 7);
   assert.deepEqual(config.secrets, []);
@@ -125,4 +129,10 @@ test("invalid settings are refused by name", (t) => {
   assert.throws(() => load(t, "DISCORD_WEBHOOK_URL=https://evil.invalid/api/webhooks/1/x"), /^Error: DISCORD_WEBHOOK_URL must be a Discord webhook address$/);
   assert.throws(() => load(t, "SONAR_REGION=au"), /SONAR_REGION/);
   assert.throws(() => load(t, "TARGET_REPO=https://github.com/owner/repo"), /TARGET_REPO/);
+  // The round ceiling is a guard against a mistyped number, not a preference: 1 to 5.
+  assert.equal(load(t, "MAX_REVIEW_ROUNDS=5").limits.maxReviewRounds, 5);
+  assert.throws(() => load(t, "MAX_REVIEW_ROUNDS=6"), /MAX_REVIEW_ROUNDS must be at most 5/);
+  assert.throws(() => load(t, "MAX_REVIEW_ROUNDS=0"), /MAX_REVIEW_ROUNDS must be a positive whole number/);
+  assert.throws(() => load(t, "MAX_REVIEWS_PER_RUN=lots"), /MAX_REVIEWS_PER_RUN must be a positive whole number/);
+  assert.throws(() => load(t, "REVIEW_TIMEOUT_SECONDS=2.5"), /REVIEW_TIMEOUT_SECONDS must be a positive whole number/);
 });

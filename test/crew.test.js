@@ -65,10 +65,11 @@ test("the whole crew finishes a night in which it is killed three times, and doe
   assert.deepEqual(outcomes, [["A", "merged", "fixed"], ["B", "closed", null], ["C", "merged", "fixed"]]);
   // B's gate failed, so it got exactly one more try, with SonarQube's verdict in Tirion's prompt.
   assert.equal(state.attempted.B.tries, 2);
-  assert.equal(state.totals.spentUsd, 1);
+  assert.equal(state.totals.spentUsd, 1.5);
 
   const tirionCalls = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse);
-  assert.equal(tirionCalls.length, 4, "Tirion is paid once per try");
+  // One run per try, and one more for every fix that reached the gate: the Reviewer's own run.
+  assert.equal(tirionCalls.length, 6, "Tirion is paid once per try, and once per review");
   const prompts = tirionCalls.map(({ args }) => args[args.indexOf("--prompt") + 1]);
   const retries = prompts.filter((prompt) => prompt.includes("An earlier fix of this issue was rejected"));
   assert.equal(retries.length, 1);
@@ -77,7 +78,11 @@ test("the whole crew finishes a night in which it is killed three times, and doe
   const count = (route) => services.writes.filter((write) => write === route).length;
   assert.equal(count("POST /pulls"), 4);
   assert.equal(count("PUT /pulls/N/merge"), 2);
-  assert.equal(count("POST /issues/N/comments"), 2);
+  // Two closes for B, and one review comment each for A and C, which the Reviewer approved.
+  assert.equal(count("POST /issues/N/comments"), 4);
+  const reviewed = services.comments.filter(({ body }) => body.includes("tech-debt-night-crew review"));
+  assert.equal(reviewed.length, 2, "each pull request whose gate passed was reviewed once");
+  assert.ok(reviewed.every(({ body }) => body.includes("This fixes the issue and nothing else.")), "and every review approved");
   assert.equal(gitIn(remote, "show", "trunk:cart.js"), "export const total = 1;\n// A\n// C");
   assert.equal(gitIn(remote, "rev-list", "--count", "trunk"), "3");
   assert.equal(gitIn(remote, "branch", "--format=%(refname:short)"), "trunk");
@@ -98,7 +103,7 @@ test("the whole crew finishes a night in which it is killed three times, and doe
   ]);
   assert.equal(order[9], "gatekeeper:push_branch");
   assert.match(log, /event=handoff from=fixer to=tester issue=A\n.*event=handoff from=tester to=gatekeeper issue=A/s);
-  for (const pull of services.pulls) assert.match(pull.body, /The Tester checked it before this pull request was opened:\n\n {4}Tester's QA note: passed\./);
+  for (const pull of services.pulls) assert.match(pull.body, /### The Tester's check\n\n {4}Tester's QA note: passed\./);
 
   const name = readdirSync(join(root, "reports")).find((file) => file.endsWith(".md"));
   const report = readFileSync(join(root, "reports", name), "utf8");

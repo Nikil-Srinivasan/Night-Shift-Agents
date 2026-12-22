@@ -20,6 +20,14 @@ export async function checkSetup({
     clone: clonePath(root, config.targetRepo),
     dryRun: true,
   }),
+  // Only when a second token is set: it must be able to write, and it must not be the crew's own account.
+  reviewGithub = config.reviewGithubToken &&
+    createGithubClient({
+      token: config.reviewGithubToken,
+      repo: config.targetRepo,
+      clone: clonePath(root, config.targetRepo),
+      dryRun: true,
+    }),
 }) {
   const checks = {
     Tirion: async () => {
@@ -35,6 +43,16 @@ export async function checkSetup({
       if (archived) return `${config.targetRepo} is archived`;
       return permissions?.push ? null : `GITHUB_TOKEN has no write access to ${config.targetRepo}`;
     },
+    ...(reviewGithub && {
+      "Review token": async () => {
+        const { permissions } = await reviewGithub.getRepo();
+        if (!permissions?.push) return `REVIEW_GITHUB_TOKEN has no write access to ${config.targetRepo}`;
+        const [crew, reviewer] = await Promise.all([github.getAuthenticatedUser(), reviewGithub.getAuthenticatedUser()]);
+        // GitHub refuses an approval from the account that opened the pull request.
+        if (crew.login === reviewer.login) return `REVIEW_GITHUB_TOKEN belongs to ${reviewer.login}, the same account as GITHUB_TOKEN`;
+        return null;
+      },
+    }),
   };
   return Promise.all(
     Object.entries(checks).map(async ([name, check]) => ({

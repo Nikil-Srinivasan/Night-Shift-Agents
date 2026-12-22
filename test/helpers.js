@@ -49,6 +49,14 @@ export function mockFetch(t, answer) {
   return requests;
 }
 
+/** What a step really returns besides its status: the handoffs and the Reviewer's request read these. */
+export const STEP_FIELDS = {
+  prepare_branch: { branch: "nightcrew/KEY", baseSha: "b0b0b0b0b0b0b0b0b0b0", round: 1 },
+  commit_fix: { commitSha: "c0ffee12ab34cd56ef78" },
+  push_branch: { pushedSha: "c0ffee12ab34cd56ef78", round: 1 },
+  open_pr: { prNumber: 7, prUrl: "https://github.com/owner/shop/pull/7", round: 1 },
+};
+
 /**
  * The real crew's steps, each answering "ok" unless `results` gives a status or a function. An "ok"
  * pick names issue KEY, as Scout's handoff to the Fixer must name one.
@@ -60,10 +68,11 @@ export function fakeCrew(results = {}) {
       steps.map(({ name, description }) => {
         const result = results[name] ?? "ok";
         const picked = name === "pick_issue" && result === "ok" ? { issueKey: "KEY" } : {};
+        const fields = result === "ok" ? (STEP_FIELDS[name] ?? {}) : {};
         return defineStep({
           name,
           description,
-          execute: typeof result === "function" ? result : () => ({ status: result, ...picked }),
+          execute: typeof result === "function" ? result : () => ({ status: result, ...picked, ...fields }),
         });
       }),
     ]),
