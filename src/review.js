@@ -17,6 +17,8 @@ import {
   issueFromPull,
   mergeAllowed,
   postReview,
+  postReviewBlocked,
+  reviewBlocked,
   reviewMarkerFor,
   reviewPrompt,
   VERDICT_SCHEMA,
@@ -119,6 +121,13 @@ export async function reviewOpenPulls({
     if (diff === null) {
       log({ ...what, status: "left", reason: `cannot read the change at ${short(head)}` });
       return { outcome: "left", reason: "the change could not be read" };
+    }
+    // The same gate the night's Reviewer applies: the Tester's check, and a description of this change.
+    const blocked = reviewBlocked({ pull, diff, issueKey });
+    if (blocked) {
+      const posted = await postReviewBlocked({ github, prNumber: number, commitSha: head, heading: blocked.heading, lines: blocked.lines });
+      log({ ...what, status: "left", reason: blocked.reason, posted });
+      return { outcome: "left", reason: blocked.reason };
     }
     const budgetUsd = Math.min(limits.reviewBudgetUsd, limits.nightBudgetUsd - spentUsd);
     if (budgetUsd <= 0) {

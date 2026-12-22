@@ -13,7 +13,27 @@ import { gitIn, mockFetch, tempDir } from "./helpers.js";
 const FAKE_TIRION = join(import.meta.dirname, "fake-tirion.js");
 const BRANCH = "nightcrew/KEY-1";
 const PR_URL = "https://github.com/owner/shop/pull/7";
-const BODY = ["Tech Debt Night Crew fixed one SonarQube issue with Tirion.", "", "    Issue:    KEY-1", "    Rule:     js:S1481", "    Message:  Remove it.", "    Changed:  cart.js"].join("\n");
+const BODY = [
+  "> **Automated change** by the Tech Debt Night Crew: headless Tirion fixed one SonarQube issue in a clean",
+  "> checkout, and the project's own tests passed on it.",
+  "",
+  "### The issue",
+  "- **Rule:** `js:S1481` (severity LOW)",
+  "- **Where:** `cart.js:2`",
+  "",
+  "### The Tester's check",
+  "",
+  "    Tester's QA note: passed. The same checks ran on the base commit and on the fix, chosen without a model.",
+  "",
+  "### SonarQube's record",
+  "",
+  "    Issue:    KEY-1",
+  "    Rule:     js:S1481",
+  "    Severity: LOW",
+  "    Place:    cart.js:2",
+  "    Message:  Remove it.",
+  "    Changed:  cart.js",
+].join("\n");
 
 const LIMITS = {
   tirionTimeoutSeconds: 60,
@@ -141,6 +161,34 @@ function setup(t, { scenario = "review-approve", reviewToken = false } = {}) {
   return f;
 }
 
+test("without the Tester's check the Reviewer posts the reason and reviews nothing", async (t) => {
+  const f = setup(t);
+  f.pull.body = f.pull.body.replace(/ {4}Tester's QA note: passed\..*\n/, "");
+  const read = await f.run("read_change");
+  assert.equal(read.status, "failed");
+  assert.match(read.reason, /QA check/);
+  assert.equal(read.log.blocked, true);
+  assert.equal(f.calls().length, 0, "no model was asked to review it");
+  assert.equal(f.world.writes.length, 1, "one comment, and no review");
+  assert.match(f.world.writes[0].body, /^## Decision: Fix required\n\n_Automated review by the Night Shift reviewer agent\._\n\n### The Tester's check has not passed/);
+  assert.match(f.world.writes[0].body, /<!-- tech-debt-night-crew review-blocked [0-9a-f]{12} -->/);
+
+  const again = await f.run("read_change");
+  assert.equal(again.log.posted, "already posted");
+  assert.equal(f.world.writes.length, 1, "the notice is posted once per commit");
+});
+
+test("a description that does not describe the change is reported instead of reviewed", async (t) => {
+  const f = setup(t);
+  f.pull.body = f.pull.body.replace("Changed:  cart.js", "Changed:  something-else.js");
+  const read = await f.run("read_change");
+  assert.equal(read.status, "failed");
+  assert.match(read.reason, /description/);
+  assert.equal(f.calls().length, 0, "no model was asked to review it");
+  assert.match(f.world.writes[0].body, /### The description does not describe this change/);
+  assert.match(f.world.writes[0].body, /the change touches `cart\.js`, which it does not list as changed/);
+});
+
 test("the prompt carries the issue, the pull request and the change, and the round starts empty", async (t) => {
   const f = setup(t);
   f.state.current.review = { round: 1, verdict: "approve", comment: "stale" };
@@ -150,7 +198,7 @@ test("the prompt carries the issue, the pull request and the change, and the rou
   assert.match(prompt, /- Rule: js:S1481/);
   assert.match(prompt, /- Message: "Remove it\."/);
   assert.match(prompt, /- Title: "Fix js:S1481 in cart\.js"/);
-  assert.match(prompt, /Description: "Tech Debt Night Crew fixed/);
+  assert.match(prompt, /Description: "> \*\*Automated change\*\*/);
   assert.match(prompt, /\+export const total = \(items\) => items\.length;/);
   // The review itself is asked for as a short structured note, not as prose.
   assert.match(prompt, /### What I checked/);

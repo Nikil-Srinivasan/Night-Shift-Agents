@@ -7,12 +7,15 @@ import {
   cappedDiff,
   checkedVerdict,
   decisionOf,
+  filesInDiff,
   issueFromPull,
   MAX_COMMENT_CHARS,
   mergeAllowed,
   reviewApproves,
+  reviewBlocked,
   routeOf,
   safeComment,
+  testerVerdictOf,
 } from "../src/core/review.js";
 import { main, reviewOpenPulls } from "../src/review.js";
 import { clonePath } from "../src/tools/git.js";
@@ -20,7 +23,27 @@ import { gitIn, tempDir } from "./helpers.js";
 
 const BRANCH = "nightcrew/KEY-1";
 const PR_URL = "https://github.com/owner/shop/pull/7";
-const BODY = ["Tech Debt Night Crew fixed one SonarQube issue with Tirion.", "", "    Issue:    KEY-1", "    Rule:     js:S1481", "    Message:  Remove it.", "    Changed:  cart.js"].join("\n");
+const BODY = [
+  "> **Automated change** by the Tech Debt Night Crew: headless Tirion fixed one SonarQube issue in a clean",
+  "> checkout, and the project's own tests passed on it.",
+  "",
+  "### The issue",
+  "- **Rule:** `js:S1481` (severity LOW)",
+  "- **Where:** `cart.js:2`",
+  "",
+  "### The Tester's check",
+  "",
+  "    Tester's QA note: passed. The same checks ran on the base commit and on the fix, chosen without a model.",
+  "",
+  "### SonarQube's record",
+  "",
+  "    Issue:    KEY-1",
+  "    Rule:     js:S1481",
+  "    Severity: LOW",
+  "    Place:    cart.js:2",
+  "    Message:  Remove it.",
+  "    Changed:  cart.js",
+].join("\n");
 
 const LIMITS = {
   tirionTimeoutSeconds: 60,
@@ -79,6 +102,44 @@ test("an approval counts only for its own round and commit", () => {
   assert.ok(mergeAllowed({ review, round: 2, pushedSha: "c0ffee", headSha: "c0ffee", gate: "OK" }));
   assert.ok(!mergeAllowed({ review, round: 2, pushedSha: "c0ffee", headSha: "moved", gate: "OK" }), "the commit must still be there");
   assert.ok(!mergeAllowed({ review, round: 2, pushedSha: "c0ffee", headSha: "c0ffee", gate: "WARN" }), "and the gate must have passed");
+});
+
+test("what blocks a review: the Tester's check, and a description that fits the change", () => {
+  const pull = { head: { ref: "nightcrew/KEY-1" }, body: BODY };
+  const diff = "diff --git a/cart.js b/cart.js\n--- a/cart.js\n+++ b/cart.js\n@@ -1 +1 @@\n-old\n+new\n";
+  assert.equal(testerVerdictOf(pull), "passed");
+  assert.equal(testerVerdictOf({ body: "nothing here" }), null);
+  assert.deepEqual(filesInDiff(diff), ["cart.js"]);
+  assert.equal(reviewBlocked({ pull, diff }), null, "a passing QA note and a description that fits is reviewed");
+
+  assert.match(reviewBlocked({ pull: { ...pull, body: "" }, diff }).heading, /The Tester's check has not passed/);
+  assert.match(reviewBlocked({ pull: { ...pull, body: BODY.replace("Tester's QA note: passed", "Tester's QA note: rejected") }, diff }).heading, /has not passed/);
+  // The description carries no QA record, but the fix the night is working on does: the review proceeds.
+  const withoutQa = BODY.replace(/ {4}Tester's QA note: passed\..*\n/, "");
+  assert.equal(reviewBlocked({ pull: { ...pull, body: withoutQa }, diff, fix: { testerNote: "Tester's QA note: passed." } }), null, "the night's own record counts");
+  assert.match(reviewBlocked({ pull, diff: "diff --git a/other.js b/other.js\n" }).heading, /does not describe this change/);
+  assert.match(reviewBlocked({ pull: { ...pull, head: { ref: "nightcrew/OTHER" } }, diff, issueKey: "KEY-1" }).reason, /does not name the issue/);
+});
+
+test("a change the Tester has not passed is left open, with the reason posted and no model call", async (t) => {
+  const f = setup(t);
+  const body = BODY.replace(/ {4}Tester's QA note: passed\..*\n/, "");
+  const result = await f.pass([f.pullOf({ body })]);
+  assert.equal(result.left, 1);
+  assert.equal(f.world.reviewed, 0, "no model call for a change the Tester has not passed");
+  assert.deepEqual(f.world.merged, []);
+  assert.equal(f.world.posted.length, 1);
+  assert.match(f.world.posted[0].body, /^## Decision: Fix required\n\n_Automated review by the Night Shift reviewer agent\._\n\n### The Tester's check has not passed/);
+  assert.match(f.world.posted[0].body, /tech-debt-night-crew review-blocked [0-9a-f]{12}/);
+});
+
+test("a description that does not describe the change is left open, with what it says posted", async (t) => {
+  const f = setup(t);
+  const result = await f.pass([f.pullOf({ body: BODY.replace("Changed:  cart.js", "Changed:  something-else.js") })]);
+  assert.equal(result.left, 1);
+  assert.equal(f.world.reviewed, 0);
+  assert.deepEqual(f.world.merged, []);
+  assert.match(f.world.posted[0].body, /### The description does not describe this change/);
 });
 
 test("the issue is read back from the pull request's own description", () => {

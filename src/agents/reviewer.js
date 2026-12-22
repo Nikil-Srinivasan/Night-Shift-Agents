@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { cappedDiff, checkedVerdict, postReview, reviewPrompt, VERDICT_SCHEMA } from "../core/review.js";
+import { cappedDiff, checkedVerdict, postReview, postReviewBlocked, reviewBlocked, reviewPrompt, VERDICT_SCHEMA } from "../core/review.js";
 import { defineStep } from "../core/step.js";
 import { clonePath, createGit } from "../tools/git.js";
 import { createGithubClient } from "../tools/github.js";
@@ -81,6 +81,19 @@ export function createReviewerSteps({
         if (diff === null) {
           const reason = "the clone does not match the change";
           return { status: "failed", reason, log: { round: round(), pr: fix.prNumber, reason } };
+        }
+        // The review waits for the Tester's check, and for a description that describes this change: what it
+        // finds is posted as a comment, and nothing merges on it.
+        const blocked = reviewBlocked({ pull, diff, fix, issueKey: fix.issueKey });
+        if (blocked) {
+          const posted = await postReviewBlocked({
+            github,
+            prNumber: fix.prNumber,
+            commitSha: fix.pushedSha,
+            heading: blocked.heading,
+            lines: blocked.lines,
+          });
+          return { status: "failed", reason: blocked.reason, log: { round: round(), pr: fix.prNumber, blocked: true, posted } };
         }
         mkdirSync(dirname(file("")), { recursive: true });
         writeFileSync(file(".prompt.txt"), reviewPrompt({ issue: fix, pull, diff, round: round(), previous: fix.lastReview ?? null }));
