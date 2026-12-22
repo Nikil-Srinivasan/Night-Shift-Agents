@@ -82,10 +82,32 @@ test("the whole crew finishes a night in which it is killed three times, and doe
   assert.equal(gitIn(remote, "rev-list", "--count", "trunk"), "3");
   assert.equal(gitIn(remote, "branch", "--format=%(refname:short)"), "trunk");
 
+  // The new order: Scout -> Fixer -> Tester -> Gatekeeper, and every pull request carries the Tester's QA note.
+  const log = readFileSync(join(root, "runs", readdirSync(join(root, "runs"))[0]), "utf8");
+  const order = [...log.matchAll(/ agent=(\w+) step=(\w+) issue=A /g)].map(([, agent, step]) => `${agent}:${step}`);
+  assert.deepEqual(order.slice(0, 9), [
+    "scout:pick_issue",
+    "fixer:prepare_branch",
+    "fixer:run_tirion",
+    "fixer:run_tests",
+    "fixer:commit_fix",
+    "tester:plan_checks",
+    "tester:run_on_base",
+    "tester:run_on_fix",
+    "tester:compare",
+  ]);
+  assert.equal(order[9], "gatekeeper:push_branch");
+  assert.match(log, /event=handoff from=fixer to=tester issue=A\n.*event=handoff from=tester to=gatekeeper issue=A/s);
+  for (const pull of services.pulls) assert.match(pull.body, /The Tester checked it before this pull request was opened:\n\n {4}Tester's QA note: passed\./);
+
   const name = readdirSync(join(root, "reports")).find((file) => file.endsWith(".md"));
   const report = readFileSync(join(root, "reports", name), "utf8");
   assert.match(report, /## Fixed and merged \(2\)/);
   assert.match(report, /## Tried and gave up \(1\)/);
   assert.match(report, /## Retried with feedback \(1\)/);
-  assert.match(report, /## Restarts \(3\)/);
+  assert.match(report, /## Crashes survived \(3\)/);
+  assert.doesNotMatch(report, /is logged \d+ times/);
+  assert.equal(report.match(/; no step (of `\w+` )?is logged twice \[/g).length, 3);
+  assert.match(report, /its change below \[[\d, ]+\]\n {2}- Tested by the Tester: passed; `[^`]+` \[\d+\]\n {2}```diff\n {2}[-+]/);
+  assert.match(report, /## Rejected by the Tester \(0\)/);
 });

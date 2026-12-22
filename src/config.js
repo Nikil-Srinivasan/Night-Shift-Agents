@@ -38,14 +38,27 @@ function readLimit(values, name) {
   return value;
 }
 
+/** Whether Tirion settings send the model's requests to this computer, where they have no API cost. */
+export function isLocalModel(settings) {
+  return (
+    /^\s*service\s*=\s*"(?:ollama|llamacpp|lmstudio)"/m.test(settings) ||
+    /^\s*base_url\s*=\s*"https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])[:/"]/m.test(settings)
+  );
+}
+
 const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
 
 /**
  * Reads settings from the .env file only. They are not copied into process.env, so programs the
  * crew starts do not inherit the tokens. `missing` lists required settings that are not filled in.
  */
-export function loadConfig(envPath = ".env") {
+export function loadConfig(envPath = ".env", environment = process.env) {
   const values = existsSync(envPath) ? parseEnv(readFileSync(envPath, "utf8")) : {};
+  // The Tirion settings file and the limits hold no secrets, so one run can set them in its environment,
+  // for example `MAX_FIXES_PER_NIGHT=6 npm run night`. Tokens are read from .env only.
+  for (const name of ["TIRION_SETTINGS", ...Object.keys(LIMITS)]) {
+    if (environment[name]?.trim()) values[name] = environment[name];
+  }
   const read = (name) => {
     const value = values[name]?.trim();
     return value && !value.startsWith("your-") ? value : undefined;
@@ -70,6 +83,7 @@ export function loadConfig(envPath = ".env") {
 
   return {
     tirionSettings,
+    tirionLocal: Boolean(tirionSettings && isLocalModel(readFileSync(tirionSettings, "utf8"))),
     sonar: {
       token: read("SONAR_TOKEN"),
       org: read("SONAR_ORG"),

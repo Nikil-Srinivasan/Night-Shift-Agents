@@ -8,6 +8,7 @@ test("each agent owns the steps the plan gives it", () => {
   assert.deepEqual(names, {
     scout: ["pick_issue"],
     fixer: ["prepare_branch", "run_tirion", "run_tests", "commit_fix"],
+    tester: ["plan_checks", "run_on_base", "run_on_fix", "compare"],
     gatekeeper: [
       "push_branch",
       "open_pr",

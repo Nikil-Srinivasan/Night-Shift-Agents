@@ -34,7 +34,7 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
     if (method === "POST" && path === "/pulls") {
       const number = pulls.length + 1;
       const pull = { number, html_url: `https://github.com/owner/shop/pull/${number}`, state: "open", merged_at: null };
-      pulls.push({ ...pull, title: body.title, head: { ref: body.head, sha: head(body.head) } });
+      pulls.push({ ...pull, title: body.title, body: body.body, head: { ref: body.head, sha: head(body.head) } });
       return pulls.at(-1);
     }
     const pull = pullAt(path);
