@@ -1,4 +1,4 @@
-// Runs a night with the four real agents: node crew-child.js <root> <services url> <git remote> <Tirion command...>
+// Runs a night with the five real agents: node crew-child.js <root> <services url> <git remote> <Tirion command...>
 // Only the addresses are replaced: requests go to fake-services.js, and git uses a local remote.
 import { join } from "node:path";
 import { createFixerSteps } from "../src/agents/fixer.js";

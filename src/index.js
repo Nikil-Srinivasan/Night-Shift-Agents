@@ -6,6 +6,7 @@ import { createFixerSteps } from "./agents/fixer.js";
 import { createGatekeeperSteps } from "./agents/gatekeeper.js";
 import { createReporterSteps } from "./agents/reporter.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
+import { createTesterSteps } from "./agents/tester.js";
 import { loadConfig } from "./config.js";
 import { createHandoffs } from "./core/handoff.js";
 import { createLogger, logFile, repairLog } from "./core/log.js";
@@ -21,6 +22,7 @@ const WAIT_POLL_MS = 5000; // How soon a wait between fixes notices the STOP fil
 export const createCrew = ({ config, state, save, root, dryRun, memory }) => ({
   scout: createScoutSteps({ sonar: createSonarClient(config.sonar), state, dryRun, memory }),
   fixer: createFixerSteps({ config, state, save, root }),
+  tester: createTesterSteps({ config, state, root }),
   gatekeeper: createGatekeeperSteps({ config, state, root, dryRun, memory }),
   reporter: createReporterSteps({ config, state, root, dryRun }),
 });
@@ -224,8 +226,10 @@ async function runLockedNight({
     return null;
   };
 
-  if (state.log.seq === 0) log({ event: "start", night: state.nightId, dry_run: dryRun });
-  else log({ event: "resume", message: describeResume(state) });
+  // The report is built from the log alone, so the log names the SonarQube project and a local model.
+  const runFields = { project: config.sonar?.projectKey, sonar: config.sonar?.region, model: config.tirionLocal ? "local" : undefined };
+  if (state.log.seq === 0) log({ event: "start", night: state.nightId, dry_run: dryRun, ...runFields });
+  else log({ event: "resume", message: describeResume(state), ...runFields });
 
   const workflow = fixWorkflow(crew, handoffs, { dryRun });
   while (!state.stopReason) {

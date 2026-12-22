@@ -25,6 +25,16 @@ const FIXER_ROUTES = [
   ["handoff", "final"],
 ];
 
+// The Tester checks only a fix the Fixer committed; either way it hands the Gatekeeper what it found.
+const TESTER_ROUTES = [
+  ["receive", "plan_checks", "handoff"],
+  ["plan_checks", "run_on_base", "handoff"],
+  ["run_on_base", "run_on_fix", "handoff"],
+  ["run_on_fix", "compare", "handoff"],
+  ["compare", "handoff"],
+  ["handoff", "final"],
+];
+
 // The Gatekeeper gets either a fix to publish or nothing; either way it records how the try ended.
 const GATEKEEPER_ROUTES = [
   ["receive", "push_branch", "record_outcome"],
@@ -52,6 +62,7 @@ const REPORT_ROUTES = [
 const DRY_RUN_REPORT_ROUTES = [["write_report", "final"]];
 
 const HANDOFF_NODES = new Set(["receive", "handoff"]);
+const NOT_IN_DRY_RUN = new Set(["fixer", "tester"]);
 const OK = { path: "output.content.status", equals: "ok" };
 
 /**
@@ -78,19 +89,20 @@ const nodesOf = (steps, handoffs = {}) => new Map([...steps.map((step) => [step.
 const agentRoutes = ({ dryRun }) => ({
   scout: SCOUT_ROUTES,
   fixer: FIXER_ROUTES,
+  tester: TESTER_ROUTES,
   gatekeeper: dryRun ? DRY_RUN_GATEKEEPER_ROUTES : GATEKEEPER_ROUTES,
 });
 
 /** The crew steps of the fix workflow, as Omega names them inside the agents' workflows, such as `fixer:run_tests`. */
 export function crewStepIds({ dryRun = false } = {}) {
-  const used = Object.entries(agentRoutes({ dryRun })).filter(([agent]) => !dryRun || agent !== "fixer");
+  const used = Object.entries(agentRoutes({ dryRun })).filter(([agent]) => !dryRun || !NOT_IN_DRY_RUN.has(agent));
   return used.flatMap(([agent, routes]) => routes.map(([node]) => node).filter((node) => !HANDOFF_NODES.has(node)).map((node) => `${agent}:${node}`));
 }
 
 /**
- * Fixes one issue: Scout, Fixer and Gatekeeper each run as their own workflow, and each hands the next a
- * typed object (see handoff.js). Scout's handoff goes to the Fixer when it picked an issue, else to the
- * Gatekeeper, which then only records that.
+ * Fixes one issue: Scout, Fixer, Tester and Gatekeeper each run as their own workflow, and each hands the
+ * next a typed object (see handoff.js). Scout's handoff goes to the Fixer when it picked an issue, else to
+ * the Gatekeeper, which then only records that.
  */
 export function fixWorkflow(crew, handoffs, { dryRun = false } = {}) {
   const routes = agentRoutes({ dryRun });
@@ -104,15 +116,17 @@ export function fixWorkflow(crew, handoffs, { dryRun = false } = {}) {
       .workflow;
   }
   const fixer = subworkflowStep("fixer", agent("fixer", "Fixer"), handsOver);
+  const tester = subworkflowStep("tester", agent("tester", "Tester"), handsOver);
   return defineWorkflow({
     id: "fix-one-issue",
     name: "Fix one issue",
-    steps: [inputStep("input"), scout, fixer, gatekeeper, outputStep("final")],
+    steps: [inputStep("input"), scout, fixer, tester, gatekeeper, outputStep("final")],
     edges: [
       workflowEdge("input", "scout"),
       workflowEdge("scout", "fixer", { kind: "branch", condition: { path: "output.status", equals: "ok" } }),
       workflowEdge("scout", "gatekeeper", { kind: "fallback" }),
-      workflowEdge("fixer", "gatekeeper"),
+      workflowEdge("fixer", "tester"),
+      workflowEdge("tester", "gatekeeper"),
       workflowEdge("gatekeeper", "final"),
     ],
   }).workflow;

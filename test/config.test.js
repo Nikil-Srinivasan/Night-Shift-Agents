@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadConfig } from "../src/config.js";
+import { isLocalModel, loadConfig } from "../src/config.js";
 import { tempDir } from "./helpers.js";
 
 function load(t, text) {
@@ -78,6 +78,41 @@ test("a Tirion settings file is found beside .env, and must exist", (t) => {
   assert.throws(() => loadConfig(join(root, ".env")), /TIRION_SETTINGS: there is no file .*local\.toml/);
   writeFileSync(join(root, "local.toml"), "");
   assert.equal(loadConfig(join(root, ".env")).tirionSettings, join(root, "local.toml"));
+  assert.equal(loadConfig(join(root, ".env")).tirionLocal, false);
+  assert.equal(load(t, "").tirionLocal, false);
+});
+
+test("Tirion settings that send the model's requests to this computer count as a local model, with no API cost", (t) => {
+  for (const file of ["ollama-model.toml", "local-model.toml"]) {
+    assert.equal(isLocalModel(readFileSync(join(import.meta.dirname, "..", file), "utf8")), true, file);
+  }
+  assert.equal(isLocalModel('[provider_profiles.p]\nservice = "openai"\nbase_url = "http://localhost:8080/v1"'), true);
+  assert.equal(isLocalModel('[provider_profiles.p]\nservice = "anthropic"\nbase_url = "https://api.example.invalid"'), false);
+  assert.equal(isLocalModel('# service = "ollama" is not used here\nservice = "openai"'), false);
+  const root = tempDir(t);
+  writeFileSync(join(root, ".env"), "TIRION_SETTINGS=mine.toml");
+  writeFileSync(join(root, "mine.toml"), 'service = "ollama"\n');
+  assert.equal(loadConfig(join(root, ".env")).tirionLocal, true);
+});
+
+test("the environment can set the Tirion settings file and the limits, but not tokens", (t) => {
+  const root = tempDir(t);
+  const envPath = join(root, ".env");
+  writeFileSync(envPath, "MAX_FIXES_PER_NIGHT=1\nSONAR_TOKEN=from-file");
+  writeFileSync(join(root, "ollama.toml"), "");
+  const config = loadConfig(envPath, {
+    MAX_FIXES_PER_NIGHT: "6",
+    MINUTES_BETWEEN_FIXES: "60",
+    TIRION_SETTINGS: "ollama.toml",
+    SONAR_TOKEN: "from-environment",
+    MAX_NIGHT_HOURS: " ",
+  });
+  assert.equal(config.limits.maxFixes, 6);
+  assert.equal(config.limits.minutesBetweenFixes, 60);
+  assert.equal(config.limits.maxNightHours, 8);
+  assert.equal(config.tirionSettings, join(root, "ollama.toml"));
+  assert.equal(config.sonar.token, "from-file");
+  assert.throws(() => loadConfig(envPath, { MAX_FIXES_PER_NIGHT: "0" }), /MAX_FIXES_PER_NIGHT must be a positive whole number/);
 });
 
 test("invalid settings are refused by name", (t) => {

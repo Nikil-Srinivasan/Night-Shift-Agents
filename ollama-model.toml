@@ -1,0 +1,21 @@
+# Tirion settings for a night on a model served by Ollama on this computer. The crew uses this file
+# instead of your own Tirion settings when .env has TIRION_SETTINGS=ollama-model.toml. Start Ollama first:
+#   ollama serve
+#   ollama pull gpt-oss:20b
+schema_version = 1
+
+[traces]
+uploads_enabled = false
+
+[provider_profiles.ollama]
+service = "ollama"
+base_url = "http://127.0.0.1:11434"
+num_ctx = 65536
+keep_alive = "24h"
+
+[model_profiles.local]
+provider_profile = "ollama"
+base_model = "gpt-oss:20b"
+
+[roles]
+build = "local"

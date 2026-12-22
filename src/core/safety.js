@@ -8,7 +8,7 @@ const FIX_BRANCH = new RegExp(String.raw`^${BRANCH_PREFIX}\w[\w-]*$`);
 
 // Every git command the crew uses. Others, such as send-pack, could push without passing the check below.
 const GIT_COMMANDS = new Set(
-  "add apply branch checkout clean clone commit diff fetch log ls-remote push rev-parse".split(" "),
+  "add apply branch checkout clean clone commit diff fetch log ls-remote push rev-parse show worktree".split(" "),
 );
 
 // Every GitHub request that changes something. None of them can write to a branch except by merging a pull request.

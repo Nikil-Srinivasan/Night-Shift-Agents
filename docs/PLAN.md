@@ -1,8 +1,8 @@
 # Tech Debt Night Crew: plan
 
-Overnight, four Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
+Overnight, five Omega agents take open SonarQube Cloud issues from a target repo, fix them one at a time with headless Tirion, and merge a fix only when the SonarQube quality gate passes. In the morning there is a report.
 
-All four agents, state, log and resume are built. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
+All five agents, state, log and resume are built. Facts marked **[checked]** were read on 2026-12-18 in the published packages, the local CLI or the vendor docs (see [Sources](#12-sources)). Facts marked **[to confirm]** must be proven in the build step named beside them.
 
 ## 1. Words used here
 
@@ -18,6 +18,7 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
   Omega workflow "fix-one-issue": one subworkflowStep per agent, each running the agent's own workflow
     Scout       pick_issue > handoff                    --(issue)-->
     Fixer       receive > prepare_branch > run_tirion > run_tests > commit_fix > handoff   --(fix)-->
+    Tester      receive > plan_checks > run_on_base > run_on_fix > compare > handoff         --(tested fix)-->
     Gatekeeper  receive > push_branch > open_pr > wait_for_gate > merge_pr > confirm_on_main
                                                                 \ close_pr
     (all paths) record_outcome
@@ -28,7 +29,7 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 
 - The outer loop is plain JavaScript, with **one workflow run per fix**. This keeps each checkpoint small and well under Omega's default limit of 64 supersteps per run [checked].
 - Each agent file exports its Omega tools. `defineWorkflow` joins each agent's tools into that agent's own workflow with `toolStep` and `workflowEdge`, and `subworkflowStep` joins the agents' workflows into the fix workflow. `AgentWorkflowRunner` runs and resumes the graph. All are exported by `@future-agi/omega-core` [checked].
-- **Handoffs** (`src/core/handoff.js`). An agent's `handoff` step builds a typed object, which its workflow returns (`outputFrom: "nodes.handoff.content"`). The next agent's workflow starts with it, and its `receive` step takes it as input. Omega checks it against the step's JSON Schema before the step runs, so a malformed handoff fails the run [checked]. Scout -> Fixer carries the issue and its remembered tries. Fixer -> Gatekeeper carries the branch, base, commit, files, test result and reason. When nothing was picked, Scout hands the Gatekeeper nothing and it only runs `record_outcome`. Each received handoff is logged as `event=handoff from=scout to=fixer issue=...`.
+- **Handoffs** (`src/core/handoff.js`). An agent's `handoff` step builds a typed object, which its workflow returns (`outputFrom: "nodes.handoff.content"`). The next agent's workflow starts with it, and its `receive` step takes it as input. Omega checks it against the step's JSON Schema before the step runs, so a malformed handoff fails the run [checked]. Scout -> Fixer carries the issue and its remembered tries. Fixer -> Tester (`FIX_HANDOFF`) carries the branch, base, commit, files, test result and reason. Tester -> Gatekeeper (`TEST_HANDOFF`) carries the same fix, whether the Tester passed it (`passed`, `rejected` or `not run`), its QA note and the reason. A fix the Fixer did not commit goes straight from the Tester's `receive` to its `handoff`, untested. When nothing was picked, Scout hands the Gatekeeper nothing and it only runs `record_outcome`. Each received handoff is logged as `event=handoff from=scout to=fixer issue=...`.
 - **Memory** (`src/core/memory.js`). The runtime's memory is a `FileMemoryStore` in `state/memory/crew-memory.json`. `record_outcome` remembers one record per try: what the try did (last step, branch, commit, files, Tirion attempts, PR, gate) and why it ended (outcome, reason, feedback). A repeated `record_outcome` stores the same text, which `deduplicate` keeps once. `pick_issue` reads the picked issue's tries and hands them on. What may be picked is still decided by `attempted` alone.
 - Every step returns `{ status, ... }`. Expected failures, such as failing tests, are statuses that route to `close_pr` or `record_outcome`; they are not exceptions. Only unexpected faults throw.
 - The Omega steps are deterministic and make no model calls. The only model work is inside Tirion (see decision 1).
@@ -39,10 +40,13 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 |---|---|---|
 | **Scout** | Reads open issues, drops those already tried (except one retry of a fix the tests or the gate rejected, with their feedback) or in files the Fixer may not change (section 8), picks the next one | Writes anything to SonarQube |
 | **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
-| **Gatekeeper** | Pushes the fix branch, opens the PR, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
+| **Tester** | Plans checks from the changed files, the rule and `package.json`; runs them on the base and on the fix in clean worktrees; compares; writes a QA note | Calls a model, takes a check from the issue or from Tirion, or changes the fix |
+| **Gatekeeper** | Pushes the fix branch, opens the PR with the Tester's QA note, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
 | **Reporter** | Writes `reports/morning-<nightId>.md` and `.html` from the night's log, and optionally posts a digest to Discord | Calls a model, looks anything up, or fills in missing facts |
 
 **Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. An effort of `0min` means SonarQube has no estimate, so it sorts last within its severity. The field names `impacts`, `effort` and `textRange` match a real response [checked].
+
+**Tester's checks.** `plan_checks` chooses, without a model: (a) every changed test file, run alone with Jest when the project uses Jest, and (b) when the project is Day.js, the smoke scenarios of `src/agents/tester-scenarios.js` (parse, format, add/subtract, diff, startOf/endOf, isBefore/isAfter, and the duration, relativeTime, utc and customParseFormat plugins), plus the scenarios of the plugin or core file the fix changed. A scenario is data, `{ name, code }`, a fixed expression over `dayjs` with fixed dates, run with `TZ=UTC` by a fixed Jest file the Tester writes into the worktree. `run_on_base` and `run_on_fix` each make a fresh detached `git worktree` under `workdir/tester/`, install the dependencies (`npm ci`), run the checks through `runSupervised` (Omega's `CommandSubagentRunner` and `LocalSandbox`) with `TEST_TIMEOUT_SECONDS` per command, record per check its status, tests run, test names that passed and failed, scenario outputs and the end of its output, and remove the worktree. `compare` fails the fix if a scenario's output differs from the base, a test that passed on the base fails on the fix, or the changed test file runs fewer tests (for S8784 it must run the same or more). A rejection that says something about the fix (`rejected by the Tester: ...`) is saved as feedback, so Scout gives the issue one more try with it, under the same `MAX_TRIES` as test and gate failures. A timeout, or a base that cannot run, rejects the fix as `the Tester could not finish: ...`, without feedback.
 
 **Reporter's rule.** Every fact comes from the log and ends with its line numbers there, such as `[8, 12]`; state only says which night it is. A missing value prints as `not recorded`. The report starts with a three-line handover (what got done, what went wrong and why, what needs the human first), then gives hours worked (without the gaps before restarts), stop reason, spend, the gate on main, issues merged, issues given up with the reason, restarts, and what needs a human. Runs started on the same date share one log and one report. A real night also gets `reports/morning-<nightId>.html`: one page with no scripts (its Content Security Policy allows only inline styles), a Needs you box, a timeline of work, planned waits, restarts and time between runs, and a card per fix. It names the same log lines. Log values are escaped, and only a plain PR number with an `https` address becomes a link.
 
@@ -59,6 +63,10 @@ Before every fix, `src/core/safety.js` checks all limits. After every step of a 
 | 3 | `run_tirion` | Runs Tirion with a time limit, checks the diff (section 8), saves it as a patch in `state/` | An interrupted attempt is reset to base and started under a new session id |
 | 4 | `run_tests` | Runs `TARGET_TEST_COMMAND` with a time limit | It first restores the tree from base plus the saved patch |
 | 5 | `commit_fix` | Commits only the files in the patch, with the trailer `Night-Shift-Issue: <issueKey>` | If the branch head already has the trailer, it reuses that commit |
+| 5a | `plan_checks` | The Tester chooses its checks (section 3) | It only reads the base's `package.json` |
+| 5b | `run_on_base` | Runs the checks on the base commit in a fresh worktree | It removes any worktree a crash left and starts over |
+| 5c | `run_on_fix` | The same on the fix commit | As `run_on_base` |
+| 5d | `compare` | Passes or rejects the fix and writes the QA note | It only compares results already in state |
 | 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing. If it holds other commits, the fix fails; nothing is overwritten |
 | 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result | It first looks for an open PR with the same head branch and reuses it |
 | 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
@@ -67,7 +75,7 @@ Before every fix, `src/core/safety.js` checks all limits. After every step of a 
 | 10 | `confirm_on_main` | After a merge, waits up to 5 minutes for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
 | 11 | `record_outcome` | Adds the issue to `attempted`, updates totals, clears the current fix | It is keyed by issue, so a repeat overwrites the same entry |
 
-Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded. A push or PR that GitHub refuses for this fix also goes there, after removing any branch it pushed. Other errors, such as a token without permission, are faults: three in a row stop the night.
+Early exits: a failure in steps 2 to 5d goes to `record_outcome` with no PR. The change and its branch are discarded and the reason is recorded. A push or PR that GitHub refuses for this fix also goes there, after removing any branch it pushed. Other errors, such as a token without permission, are faults: three in a row stop the night.
 
 **The target's test command runs in a clean checkout**, without `node_modules`, so `TARGET_TEST_COMMAND` must also install dependencies, for example `npm ci && npm test`. Once a night, `prepare_branch` first runs it on the unchanged target. If it fails there, every fix would be discarded, so that is a fault: no issue counts as tried and Tirion is not called.
 
@@ -104,6 +112,9 @@ Early exits: a failure in steps 2 to 5 goes to `record_outcome` with no PR. The 
 | `run_tirion`, after | changed files; the patch is in `state/fixes/`, and the budget in `totals.spentUsd` is replaced by the real cost |
 | `run_tests` | the reason, if they failed |
 | `commit_fix` | `commitSha` |
+| `plan_checks` | `testPlan`: test files, scenarios, plugins, notes |
+| `run_on_base` / `run_on_fix` | `baseChecks` / `fixChecks`: per check its status, tests run, passed and failed tests, scenario outputs, and the end of its output |
+| `compare` | `testerNote`; on a rejection also the reason, and feedback for the retry |
 | `push_branch` | `pushedSha` |
 | `open_pr` | `prNumber`, `prUrl`, gate deadline |
 | `wait_for_gate` | gate status, failed conditions, and the reason if it did not pass |
@@ -131,6 +142,9 @@ Each finished step appends one line to `runs/night-shift-<nightId>.log`:
 | `run_tirion` | `attempt` `exit` `class` `cost_usd` `files` |
 | `run_tests` | `exit` |
 | `commit_fix`, `push_branch` | `sha` |
+| `plan_checks` | `checks` `test_files` `scenarios` |
+| `run_on_base`, `run_on_fix` | `checks` `passed` `failed` `timed_out` `tests` `sha` |
+| `compare` | `verdict` `checks` `problems` `note`, and `reason` on a rejection |
 | `open_pr` | `pr` `url` `reused` |
 | `wait_for_gate` | `pr` `gate` `failed_conditions` `polls` |
 | `merge_pr` / `close_pr` | `pr` `sha` / `pr` `outcome` `reason` |
@@ -165,6 +179,7 @@ An unfinished night is completed before a new one starts, and keeps its original
 |---|---|
 | `run_tirion` | The old attempt counts as its full budget, the tree is reset, and a new attempt starts (2 at most) |
 | `run_tests` or `commit_fix` | The tree is rebuilt from base plus patch. **Tirion is not called or paid for again** |
+| `run_on_base` or `run_on_fix` | The worktree is removed and made again, and the checks run again from the start |
 | `push_branch` or `open_pr` | The existing remote branch or PR is found and reused |
 | `wait_for_gate` | Polling continues to the original deadline |
 | `merge_pr` | If GitHub says merged, that is recorded; otherwise the merge is tried again |
