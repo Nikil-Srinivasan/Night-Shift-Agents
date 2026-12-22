@@ -50,7 +50,7 @@ export function mockFetch(t, answer) {
 }
 
 /** What a step really returns besides its status: the handoffs and the Reviewer's request read these. */
-const STEP_FIELDS = {
+export const STEP_FIELDS = {
   prepare_branch: { branch: "nightcrew/KEY", baseSha: "b0b0b0b0b0b0b0b0b0b0", round: 1 },
   commit_fix: { commitSha: "c0ffee12ab34cd56ef78" },
   push_branch: { pushedSha: "c0ffee12ab34cd56ef78", round: 1 },
