@@ -160,7 +160,8 @@ function describeFix({ pick }) {
 function mergedLine(fix) {
   const { pick, open_pr: opened, confirm_on_main: confirmed, record_outcome: recorded } = fix;
   const retry = pick.retry === "true" ? ", on its second try, with the feedback from the first" : "";
-  const note = `${retry}${recorded.reason ? `, although ${code(recorded.reason)}` : ""}`;
+  const rounds = recorded?.rounds && Number(recorded.rounds) > 1 ? `, after ${recorded.rounds} review rounds` : "";
+  const note = `${retry}${rounds}${recorded.reason ? `, although ${code(recorded.reason)}` : ""}`;
   const onMain = `issue on main: ${code(confirmed?.issue_status)}`;
   return `${describeFix(fix)}: ${pullLink(fix)}, ${onMain}${note}${refs(pick, opened, confirmed, recorded)}`;
 }
@@ -201,7 +202,8 @@ function needsHuman({ fixes, faults, main, unreadable }) {
       lines.push(`Delete the STOP file and run again to finish ${code(pick.issue)}${refs(fix.stopped)}`);
     } else if (recorded?.outcome !== "merged") {
       abandoned.push(fix);
-      if (!recorded && opened?.url) lines.push(`Check ${pullLink(fix)}: the log does not show it merged or closed${refs(opened)}`);
+      if (recorded?.outcome === "open") lines.push(`Review ${pullLink(fix)}: the review posted no verdict, so nothing merged${refs(recorded)}`);
+      else if (!recorded && opened?.url) lines.push(`Check ${pullLink(fix)}: the log does not show it merged or closed${refs(opened)}`);
     } else if (recorded.reason) {
       lines.push(`Review ${pullLink(fix)}: merged, although ${code(recorded.reason)}${refs(recorded)}`);
     } else if (confirmed?.issue_status !== "fixed") {
@@ -419,12 +421,17 @@ function cardHtml(fix, groups) {
   if (tests) tested = tests.status === "ok" ? "passed" : code(tests.reason ?? tests.status);
   const found = gate?.new_issues ? `, ${gate.new_issues} new issue(s)` : "";
   const why = recorded?.reason || fault ? shortReason(fix) : null;
+  // What the reviewer said, and how it was posted: only an approving verdict can have merged anything.
+  const posted = fix.post_review ?? fix.review_change;
+  const rounds = recorded?.rounds ? `, ${recorded.rounds} round(s)` : "";
+  const reviewed = posted ? `${code(recorded?.review ?? posted.verdict ?? posted.status)}${rounds}` : MISSING;
   const rows = [
     ["Rule", code(pick.rule)],
     ["File", code(place)],
     ["PR", pullLink(fix)],
     ["Tests", tested],
     ["Gate", gate ? `${code(gate.gate)}${found}` : MISSING],
+    ["Review", reviewed],
     ["Retry", retry],
     ["Fixed on main", confirmed ? code(confirmed.issue_status) : MISSING],
     ...(why ? [["Why", why]] : []),

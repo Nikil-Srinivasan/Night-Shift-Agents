@@ -11,6 +11,7 @@
   },
   "scripts": {
     "night": "node src/index.js",
+    "review": "node src/review.js",
     "demo:plug-pull": "node scripts/demo-plug-pull.js",
     "test": "node --test \"test/**/*.test.js\"",
     "lint": "eslint .",

@@ -148,6 +148,9 @@ function setup(t) {
     files: ["cart.js"],
     branch: BRANCH,
     commitSha,
+    // What the Reviewer leaves in the state before the finishing phase runs.
+    round: 1,
+    review: { round: 1, verdict: "approve", comment: "Looks right.", summary: "Looks right.", commitSha },
   };
   return f;
 }
@@ -159,7 +162,7 @@ test("a passing gate merges through the pull request and confirms the issue is f
   assert.equal(gitIn(f.remote, "rev-parse", BRANCH), f.commitSha);
 
   const opened = await f.run("open_pr");
-  assert.deepEqual(opened.log, { pr: 7, url: PR_URL, reused: false });
+  assert.deepEqual(opened.log, { pr: 7, url: PR_URL, round: 1, reused: false });
   assert.equal(opened.gateDeadlineAt, "2026-12-18T22:15:00.000Z");
   const [pull] = f.world.pulls;
   assert.equal(pull.base, "trunk");
@@ -418,6 +421,60 @@ test("the gate on main is logged for the report, and an outage does not stop the
   const down = await f.run("check_main_gate");
   assert.equal(down.status, "failed");
   assert.match(down.log.reason, /HTTP 503/);
+});
+
+test("a review that does not approve this commit refuses the merge", async (t) => {
+  const f = setup(t);
+  await f.run(...TO_GATE);
+  const refuseAssert = async (review, what) => {
+    f.state.current.review = review;
+    await assert.rejects(f.run("merge_pr"), /Refusing to merge #7/, what);
+  };
+  await refuseAssert({ round: 1, verdict: "request_changes", reason: "Rename it.", commitSha: f.commitSha }, "a review asked for changes");
+  await refuseAssert({ round: 0, verdict: "approve", commitSha: f.commitSha }, "the approval belongs to an earlier round");
+  await refuseAssert({ round: 1, verdict: "approve", commitSha: "older" }, "the approval belongs to another commit");
+  await refuseAssert(undefined, "there is no verdict at all");
+  assert.deepEqual(f.sent("PUT"), [], "nothing was merged");
+});
+
+test("a review that gave no verdict leaves the pull request open, and records it", async (t) => {
+  const f = setup(t);
+  f.state.current.review = { round: 1, reason: "Tirion ran out of time" };
+  const left = await f.run("leave_open", "record_outcome");
+  const [pull] = f.world.pulls;
+  assert.equal(pull.state, "open", "the pull request stays open for a person");
+  assert.deepEqual(f.world.comments, [], "nothing is written on it");
+  assert.deepEqual(f.sent("PUT"), [], "and nothing is merged");
+  assert.deepEqual(f.remoteBranches().sort(), [BRANCH, "trunk"].sort(), "its branch is kept too");
+  assert.equal(left.log.outcome, "open");
+  assert.equal(f.state.totals.open, 1);
+  assert.equal(f.state.attempted["KEY-1"].outcome, "open");
+  assert.equal(f.state.attempted["KEY-1"].feedback, null, "so Scout does not open a second pull request for it");
+});
+
+test("a revision is pushed forward on the same branch, and the description is refreshed", async (t) => {
+  const f = setup(t);
+  await f.run("push_branch", "open_pr");
+  const [pull] = f.world.pulls;
+  // A second round: a new commit on top of the one the pull request already has.
+  const next = gitIn(f.clone, "commit-tree", `${f.commitSha}^{tree}`, "-p", f.commitSha, "-m", "revise");
+  Object.assign(f.state.current, { commitSha: next, pushedSha: f.commitSha, round: 2, files: ["cart.js"] });
+  const pushed = await f.run("push_branch");
+  assert.equal(pushed.status, "ok");
+  assert.equal(pushed.log.round, 2);
+  assert.equal(gitIn(f.remote, "rev-parse", BRANCH), next, "the branch moved forward to the revision");
+  const again = await f.run("open_pr");
+  assert.equal(again.prNumber, 7, "the same pull request is reused");
+  assert.equal(f.world.pulls.length, 1, "no second pull request is opened");
+  assert.match(pull.body, /round 2/, "its description is refreshed for the round");
+  assert.ok(f.sent("PATCH").some((path) => path.endsWith("/pulls/7")), "and patched, not reopened");
+
+  // A person closing the pull request mid-loop is respected: a revision never reopens one.
+  pull.state = "closed";
+  const refused = await f.run("open_pr");
+  assert.equal(refused.status, "failed");
+  assert.match(refused.reason, /no longer open/);
+  assert.equal(f.world.pulls.length, 1);
 });
 
 test("in a night, each Gatekeeper step is saved and logged", async (t) => {

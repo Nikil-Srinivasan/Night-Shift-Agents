@@ -7,17 +7,19 @@ test("each agent owns the steps the plan gives it", () => {
   const names = Object.fromEntries(Object.entries(CREW).map(([agent, steps]) => [agent, steps.map((step) => step.name)]));
   assert.deepEqual(names, {
     scout: ["pick_issue"],
-    fixer: ["prepare_branch", "run_tirion", "run_tests", "commit_fix"],
+    fixer: ["revise_branch", "prepare_branch", "run_tirion", "run_tests", "commit_fix"],
     gatekeeper: [
       "push_branch",
       "open_pr",
       "wait_for_gate",
       "merge_pr",
       "close_pr",
+      "leave_open",
       "confirm_on_main",
       "record_outcome",
       "check_main_gate",
     ],
+    reviewer: ["read_change", "review_change", "post_review"],
     reporter: ["write_report", "post_report"],
   });
 });

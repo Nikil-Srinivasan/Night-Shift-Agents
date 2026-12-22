@@ -169,7 +169,16 @@ test("a dry run cannot push, open, merge, comment on or close anything, even if 
   ]) {
     await assert.rejects(attempt(), /in a dry run/);
   }
-  const state = { current: { gate: "OK", prNumber: 7, pushedSha: SHA, branch: "nightcrew/KEY-1" } };
+  const state = {
+    current: {
+      gate: "OK",
+      prNumber: 7,
+      pushedSha: SHA,
+      branch: "nightcrew/KEY-1",
+      round: 1,
+      review: { round: 1, verdict: "approve", commitSha: SHA },
+    },
+  };
   const pull = { state: "open", merged_at: null, head: { sha: SHA } };
   t.mock.restoreAll();
   const more = mockFetch(t, () => Response.json(pull));

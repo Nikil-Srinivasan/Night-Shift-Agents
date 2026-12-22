@@ -18,5 +18,5 @@ test("npm run demo:plug-pull pulls the plug twice and shows that nothing was don
   assert.match(out, /\[run 2\] .* fixer +run_tirion +issue=A status=ok/);
   assert.match(out, /event=resume message="resumed at step run_tirion of issue A"/);
   assert.match(out, /event=resume message="resumed at step merge_pr of issue A"/);
-  assert.match(out, /^nothing done twice: 2 PRs, 2 merges, 3 Tirion calls$/m);
+  assert.match(out, /^nothing done twice: 2 PRs, 2 merges, 5 Tirion calls$/m);
 });

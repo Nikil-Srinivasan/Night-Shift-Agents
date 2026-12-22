@@ -16,9 +16,11 @@ export const openMemory = (root) => new FileMemoryStore(join(root, "state", "mem
  */
 export async function rememberTry(memory, { nightId, issueKey, tries, outcome, reason = null, lastStep = null, fix }) {
   const { rule = null, file = null, branch = null, commitSha = null, files = [], attempt = null, prNumber = null, gate = null } = fix;
+  const { verdict: reviewed = null, rounds = null } = fix.review ?? {};
   const why = reason ? ` because ${reason}` : "";
   const pull = prNumber ? `, PR #${prNumber}` : "";
-  const content = `Try ${tries} of issue ${issueKey} (${rule} in ${file}), night ${nightId}: ${outcome} after ${lastStep}${why}${pull}`;
+  const review = reviewed ? `, review ${reviewed} in ${rounds ?? 1} round(s)` : "";
+  const content = `Try ${tries} of issue ${issueKey} (${rule} in ${file}), night ${nightId}: ${outcome} after ${lastStep}${why}${pull}${review}`;
   const metadata = {
     issueKey,
     nightId,
@@ -34,6 +36,7 @@ export async function rememberTry(memory, { nightId, issueKey, tries, outcome, r
     tirionAttempts: attempt,
     prNumber,
     gate,
+    review: reviewed ? { verdict: reviewed, rounds } : null,
     feedback: fix.feedback ?? null,
   };
   const record = { kind: "episodic", scope: "global", content, tags: [TRY, issueTag(issueKey)], importance: outcome === "merged" ? 0.3 : 0.7, metadata };

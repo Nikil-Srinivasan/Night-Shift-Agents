@@ -12,7 +12,7 @@ const REQUIRED = [
   "TARGET_TEST_COMMAND",
 ];
 
-// Setting name: [key in config.limits, default, must be a whole number]
+// Setting name: [key in config.limits, default, must be a whole number, and the most it may be]
 const LIMITS = {
   MAX_FIXES_PER_NIGHT: ["maxFixes", 5, true],
   MINUTES_BETWEEN_FIXES: ["minutesBetweenFixes", 0, false],
@@ -24,10 +24,15 @@ const LIMITS = {
   GATE_TIMEOUT_SECONDS: ["gateTimeoutSeconds", 900, true],
   MAX_CHANGED_FILES: ["maxChangedFiles", 5, true],
   MAX_CHANGED_LINES: ["maxChangedLines", 200, true],
+  // The review: rounds per fix, and how many pull requests one standalone pass works on.
+  MAX_REVIEW_ROUNDS: ["maxReviewRounds", 2, true, 5],
+  MAX_REVIEWS_PER_RUN: ["maxReviewsPerRun", 5, true],
+  REVIEW_BUDGET_USD: ["reviewBudgetUsd", 0.5, false],
+  REVIEW_TIMEOUT_SECONDS: ["reviewTimeoutSeconds", 300, true],
 };
 
 function readLimit(values, name) {
-  const [, fallback, whole] = LIMITS[name];
+  const [, fallback, whole, most] = LIMITS[name];
   const text = values[name]?.trim();
   if (!text) return fallback;
   const value = Number(text);
@@ -35,6 +40,7 @@ function readLimit(values, name) {
   if (!Number.isFinite(value) || value < 0 || (value === 0 && !zeroAllowed) || (whole && !Number.isInteger(value))) {
     throw new Error(`${name} must be ${zeroAllowed ? "0 or " : ""}a positive ${whole ? "whole " : ""}number`);
   }
+  if (most && value > most) throw new Error(`${name} must be at most ${most}`);
   return value;
 }
 
@@ -77,11 +83,13 @@ export function loadConfig(envPath = ".env") {
       region,
     },
     githubToken: read("GITHUB_TOKEN"),
+    // Optional: a second account's token, used only to submit the review. Without it the review is a comment.
+    reviewGithubToken: read("REVIEW_GITHUB_TOKEN"),
     targetRepo,
     targetTestCommand: read("TARGET_TEST_COMMAND"),
     discordWebhookUrl,
     limits: Object.fromEntries(Object.keys(LIMITS).map((name) => [LIMITS[name][0], readLimit(values, name)])),
-    secrets: [read("SONAR_TOKEN"), read("GITHUB_TOKEN"), discordWebhookUrl].filter(Boolean),
+    secrets: [read("SONAR_TOKEN"), read("GITHUB_TOKEN"), read("REVIEW_GITHUB_TOKEN"), discordWebhookUrl].filter(Boolean),
     missing: REQUIRED.filter((name) => !read(name)),
   };
 }

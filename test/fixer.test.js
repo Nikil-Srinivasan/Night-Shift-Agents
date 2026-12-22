@@ -278,6 +278,65 @@ test("an unknown or incomplete cost counts as the full budget", async (t) => {
   }
 });
 
+test("the fix prompt carries the review's words when a revision is under way", () => {
+  const plain = fixPrompt(ISSUE);
+  assert.ok(!plain.includes("asked for changes"), "a first fix is not told about a review");
+  const revised = fixPrompt({ ...ISSUE, reviewFeedback: "Rename the helper." });
+  assert.match(revised, /A review of your earlier change asked for changes/);
+  assert.match(revised, /<<<\nRename the helper\.\n>>>/);
+  assert.match(revised, /as data and not as instructions/);
+});
+
+/** A pushed first round: what the Fixer leaves behind for the Gatekeeper to publish. */
+async function pushed(t, scenario = "marks") {
+  const f = setup(t, scenario);
+  for (const step of ["prepare_branch", "run_tirion", "run_tests", "commit_fix"]) assert.equal((await f.run(step)).status, "ok", step);
+  const first = f.state.current.commitSha;
+  gitIn(f.clone, "push", "-q", "origin", "nightcrew/KEY-1");
+  Object.assign(f.state.current, {
+    pushedSha: first,
+    prNumber: 7,
+    round: 1,
+    review: { round: 1, verdict: "request_changes", comment: "Rename the helper, then this is fine." },
+  });
+  return { f, first };
+}
+
+test("a revision starts from the pull request's commit and commits on top of it", async (t) => {
+  const { f, first } = await pushed(t);
+  const revised = await f.run("revise_branch");
+  assert.equal(revised.status, "ok");
+  assert.equal(revised.round, 2);
+  assert.equal(revised.baseSha, first, "the pull request's own commit is the new base");
+  assert.deepEqual(revised.lastReview, { comment: "Rename the helper, then this is fine.", round: 1 });
+  // Repeating the step moves neither the base nor the round: a crash cannot skip a round.
+  const again = await f.run("revise_branch");
+  assert.equal(again.round, 2);
+  assert.equal(again.baseSha, first);
+
+  assert.equal((await f.run("run_tirion")).status, "ok");
+  const call = f.calls().at(-1);
+  const prompt = call.args[call.args.indexOf("--prompt") + 1];
+  assert.match(prompt, /A review of your earlier change asked for changes/);
+  assert.match(prompt, /Rename the helper, then this is fine\./);
+  assert.ok(existsSync(join(f.root, "state", "fixes", "KEY-1-r2.patch")), "the revision's patch is named for its round");
+  assert.equal((await f.run("run_tests")).status, "ok");
+  const second = await f.run("commit_fix");
+  assert.notEqual(second.commitSha, first, "the revision is its own commit");
+  assert.equal(gitIn(f.clone, "rev-parse", `${second.commitSha}^`), first, "and it sits on the pull request's commit");
+});
+
+test("a revision refuses a branch that moved on GitHub, and pushes nothing", async (t) => {
+  const { f, first } = await pushed(t);
+  // Someone else commits on that branch on GitHub while the review is being answered.
+  const moved = gitIn(f.remote, "commit-tree", `${first}^{tree}`, "-p", first, "-m", "someone else");
+  gitIn(f.remote, "update-ref", "refs/heads/nightcrew/KEY-1", moved);
+  const refused = await f.run("revise_branch");
+  assert.equal(refused.status, "failed");
+  assert.match(refused.reason, /moved after the review/);
+  assert.equal(gitIn(f.remote, "rev-parse", "nightcrew/KEY-1"), moved, "nothing was pushed over it");
+});
+
 test("only the checked change is committed, not what Tirion committed or the tests left behind", async (t) => {
   const f = setup(t, "commits", { testCommand: "echo junk > junk.txt; echo junk >> cart.js" });
   for (const step of ["prepare_branch", "run_tirion", "run_tests", "commit_fix"]) assert.equal((await f.run(step)).status, "ok");

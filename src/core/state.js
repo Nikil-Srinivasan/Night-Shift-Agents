@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+const EMPTY_TOTALS = { fixesStarted: 0, merged: 0, closed: 0, failed: 0, open: 0, spentUsd: 0 };
+
 export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) {
   return {
     schemaVersion: 1,
@@ -11,7 +13,7 @@ export function createState({ nightId, startedAt, deadlineAt, attempted = {} }) 
     reportDate: null,
     stopReason: null,
     nextFixAt: null, // The earliest start of the next fix, when fixes are spread over the night.
-    totals: { fixesStarted: 0, merged: 0, closed: 0, failed: 0, spentUsd: 0 },
+    totals: { ...EMPTY_TOTALS },
     faultsInARow: 0,
     baselineTested: false, // Whether the target's tests passed this night without any change.
     attempted,
@@ -42,6 +44,8 @@ export function loadState(path) {
     throw new Error(`Cannot read ${path}`, { cause: error });
   }
   if (state?.schemaVersion !== 1) throw new Error(`${path} has an unsupported schemaVersion`);
+  // A state file written by an earlier build has no counter for an outcome it could not have had.
+  state.totals = { ...EMPTY_TOTALS, ...state.totals };
   return state;
 }
 

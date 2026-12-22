@@ -1,3 +1,4 @@
+import { routeOf } from "./review.js";
 import { defineStep } from "./step.js";
 
 // The typed handoffs between the agents. A sending agent's last step builds one, its workflow returns it,
@@ -67,6 +68,45 @@ export const FIX_HANDOFF = object({
   reason: optional("string"),
 });
 
+/** Gatekeeper -> Reviewer: the ready pull request, its change, and which review round this is. */
+export const REVIEW_REQUEST = object({
+  from: exactly("gatekeeper"),
+  to: exactly("reviewer"),
+  status: exactly("ok"),
+  issueKey: text,
+  rule: optional("string"),
+  message: optional("string"),
+  file: optional("string"),
+  startLine: optional("integer"),
+  files: { type: "array", items: text },
+  branch: text,
+  baseSha: optional("string"),
+  prBaseSha: optional("string"),
+  pushedSha: text,
+  prNumber: { type: "integer" },
+  prUrl: text,
+  round: { type: "integer" },
+  tests: exactly("passed"),
+});
+
+/**
+ * Reviewer -> Gatekeeper: the verdict, which decides whether the pull request is merged, revised, or
+ * left open for a person. `route` is decided by the verdict alone, so nothing else can send the Fixer
+ * round the loop again.
+ */
+export const REVIEW_HANDOFF = object({
+  from: exactly("reviewer"),
+  to: exactly("gatekeeper"),
+  status: { enum: ["ok", "failed"] },
+  route: { enum: ["revise", "done"] },
+  verdict: { enum: ["approve", "request_changes", "unavailable"] },
+  round: { type: "integer" },
+  prNumber: optional("integer"),
+  commitSha: optional("string"),
+  reason: optional("string"),
+  summary: optional("string"),
+});
+
 /** A sending step gets the result of the step before it, as Omega gives it: `{ name, content, ... }`. */
 const RESULT = { type: "object", required: ["content"], properties: { name: text, content: { type: "object" } } };
 
@@ -109,6 +149,13 @@ export function createHandoffs(state) {
         inputSchema: ISSUE_HANDOFF,
         execute: received,
       }),
+      receiveReview: defineStep({
+        name: "fixer_receive_review",
+        description: "Take the round that asked for changes, from the review the state holds.",
+        // A loop's pass starts with no handoff of its own: the review it answers is in the state, where
+        // the round's verdict and comment were written before it was posted.
+        execute: () => ({ status: "ok", from: "reviewer", to: "fixer" }),
+      }),
       send: defineStep({
         name: "fixer_handoff",
         description: "Hand the tested commit, or why there is none, to the Gatekeeper.",
@@ -135,8 +182,86 @@ export function createHandoffs(state) {
       receive: defineStep({
         name: "gatekeeper_receive",
         description: "Take the fix from the Fixer, or nothing from Scout.",
-        inputSchema: { anyOf: [FIX_HANDOFF, NOTHING_HANDOFF] },
+        // One handoff, or the several Omega collects from this node's incoming edges when a revision
+        // round re-enters the phase over both of them.
+        inputSchema: { type: "object" },
+        execute: (input = {}) => {
+          const handed = Array.isArray(input.inputs) ? (input.inputs.findLast((one) => one?.issueKey) ?? input.inputs.at(-1)) : input;
+          if (handed && Object.keys(handed).length > 0) {
+            // A handoff that is neither of the two this phase knows is a bug, and not something to publish.
+            if (!handed.issueKey && handed.issue !== null) throw new Error(`the handoff names no issue: ${JSON.stringify(handed)}`);
+            return received(handed);
+          }
+          // No handoff at all: the fix in progress is in the state, where this phase's steps read it.
+          const fix = state.current ?? {};
+          if (fix.issueKey) return { status: "ok", from: "fixer", to: "gatekeeper", issue: fix.issueKey };
+          return { status: "none", from: "scout", to: "gatekeeper", issue: null };
+        },
+      }),
+      send: defineStep({
+        name: "gatekeeper_send_review",
+        description: "Hand the ready pull request to the Reviewer.",
+        inputSchema: RESULT,
+        execute: () => {
+          const fix = state.current ?? {};
+          return {
+            from: "gatekeeper",
+            to: "reviewer",
+            status: "ok",
+            issueKey: fix.issueKey,
+            rule: fix.rule ?? null,
+            message: fix.message ?? null,
+            file: fix.file ?? null,
+            startLine: fix.startLine ?? null,
+            files: fix.files ?? [],
+            branch: fix.branch,
+            baseSha: fix.baseSha ?? null,
+            prBaseSha: fix.prBaseSha ?? null,
+            pushedSha: fix.pushedSha,
+            prNumber: fix.prNumber,
+            prUrl: fix.prUrl,
+            round: fix.round ?? 1,
+            tests: "passed",
+          };
+        },
+      }),
+      receiveReview: defineStep({
+        name: "gatekeeper_receive_review",
+        description: "Take the review of the pull request from the Reviewer.",
+        inputSchema: REVIEW_HANDOFF,
+        // The verdict travels on: the finishing phase routes on it, and a missing one leaves the PR open.
+        execute: (handoff) => ({ ...handoff }),
+      }),
+    },
+    reviewer: {
+      receive: defineStep({
+        name: "reviewer_receive",
+        description: "Take the pull request to review from the Gatekeeper.",
+        inputSchema: REVIEW_REQUEST,
         execute: received,
+      }),
+      send: defineStep({
+        name: "reviewer_handoff",
+        description: "Hand the verdict to the Gatekeeper, which merges, closes or leaves the pull request open.",
+        inputSchema: RESULT,
+        execute: ({ content: result }) => {
+          const fix = state.current ?? {};
+          const review = fix.review ?? {};
+          const given = result.verdict ?? review.verdict ?? null;
+          const verdict = result.status === "ok" && given ? given : "unavailable";
+          return {
+            from: "reviewer",
+            to: "gatekeeper",
+            status: verdict === "unavailable" ? "failed" : "ok",
+            route: routeOf(verdict),
+            verdict,
+            round: review.round ?? fix.round ?? 1,
+            prNumber: fix.prNumber ?? null,
+            commitSha: fix.pushedSha ?? null,
+            reason: result.reason ?? review.reason ?? null,
+            summary: review.summary ?? null,
+          };
+        },
       }),
     },
   };

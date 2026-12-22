@@ -117,14 +117,15 @@ try {
   const merges = count("PUT /pulls/N/merge");
   const tirionCalls = lineCount(calls);
   const onMain = gitIn(remote, "show", "trunk:cart.js");
-  // The cut-off Tirion run never finished, so it runs again; everything that finished happens once.
-  const problems = [
-    ends.length !== 3 || ends.slice(0, 2).some((end) => end !== "SIGKILL") ? `the runs ended ${ends.join(", ")}` : null,
-    prs !== ISSUES.length ? `${prs} pull requests for ${ISSUES.length} issues` : null,
-    merges !== ISSUES.length ? `${merges} merges for ${ISSUES.length} issues` : null,
-    tirionCalls !== ISSUES.length + 1 ? `${tirionCalls} Tirion calls, expected ${ISSUES.length + 1}` : null,
-    onMain !== "export const total = 1;\n// A\n// B" ? `main holds ${JSON.stringify(onMain)}` : null,
-  ].filter(Boolean);
+    // The cut-off Tirion run never finished, so it runs again; everything that finished happens once.
+    // Each fix costs one Tirion run, and each reviewed pull request one more.
+    const problems = [
+      ends.length !== 3 || ends.slice(0, 2).some((end) => end !== "SIGKILL") ? `the runs ended ${ends.join(", ")}` : null,
+      prs !== ISSUES.length ? `${prs} pull requests for ${ISSUES.length} issues` : null,
+      merges !== ISSUES.length ? `${merges} merges for ${ISSUES.length} issues` : null,
+      tirionCalls !== 2 * ISSUES.length + 1 ? `${tirionCalls} Tirion calls, expected ${2 * ISSUES.length + 1}` : null,
+      onMain !== "export const total = 1;\n// A\n// B" ? `main holds ${JSON.stringify(onMain)}` : null,
+    ].filter(Boolean);
   if (problems.length > 0) throw new Error(`Something was done twice or not at all: ${problems.join("; ")}`);
   say("");
   say(`Morning report: ${join(root, "reports")}`);

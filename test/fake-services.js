@@ -10,6 +10,7 @@ import { gitIn } from "./helpers.js";
  */
 export async function startServices({ remote, issues, gateOf = () => "OK", onWrite = () => false }) {
   const pulls = [];
+  const reviews = [];
   const comments = [];
   const writes = [];
   const fixed = new Set();
@@ -29,16 +30,22 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
   function github(method, path, query, body) {
     if (path === "") return { default_branch: base, archived: false, permissions: { push: true } };
     if (method === "GET" && path === "/pulls") {
-      return pulls.filter((pull) => pull.state === "open" && query.get("head").endsWith(`:${pull.head.ref}`));
+      const head = query.get("head");
+      return pulls.filter((pull) => pull.state === "open" && (!head || head.endsWith(`:${pull.head.ref}`)));
     }
     if (method === "POST" && path === "/pulls") {
       const number = pulls.length + 1;
       const pull = { number, html_url: `https://github.com/owner/shop/pull/${number}`, state: "open", merged_at: null };
-      pulls.push({ ...pull, title: body.title, head: { ref: body.head, sha: head(body.head) } });
+      pulls.push({ ...pull, title: body.title, head: { ref: body.head, sha: head(body.head), repo: { full_name: "owner/shop" } } });
       return pulls.at(-1);
     }
     const pull = pullAt(path);
     if (path.endsWith("/merge")) return merge(pull);
+    if (path.endsWith("/reviews")) {
+      // The Reviewer's verdict, as GitHub takes it: recorded, and answered with the review it created.
+      if (method === "POST") reviews.push({ number: pull.number, ...body });
+      return reviews.filter(({ number }) => number === pull.number);
+    }
     if (path.endsWith("/comments")) {
       if (method === "POST") comments.push({ number: pull.number, ...body });
       return comments.filter(({ number }) => number === pull.number);
@@ -95,5 +102,5 @@ export async function startServices({ remote, issues, gateOf = () => "OK", onWri
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { url: `http://127.0.0.1:${server.address().port}`, pulls, comments, writes, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}`, pulls, reviews, comments, writes, close: () => server.close() };
 }
