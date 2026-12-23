@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "65860cc6de89bc50801a51c0f5a34eefe33b3da3",
+    "filename": "src/plugin/buddhistEra/index.js",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 2,
+    "changes": 4,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/73464c0bda5263c17801e71736ea141dbce81c73/src%2Fplugin%2FbuddhistEra%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/73464c0bda5263c17801e71736ea141dbce81c73/src%2Fplugin%2FbuddhistEra%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2FbuddhistEra%2Findex.js?ref=73464c0bda5263c17801e71736ea141dbce81c73",
+    "patch": "@@ -7,9 +7,9 @@ export default (o, c) => { // locale needed later\n   proto.format = function (formatStr) {\n     const yearBias = 543\n     const str = formatStr || FORMAT_DEFAULT\n-    const result = str.replace(/(\\[[^\\]]+])|BBBB|BB/g, (match, a) => {\n+    const result = str.replace(/(\\[[^\\]]+])|B{2,4}/g, (match, a) => {\n       const year = String(this.$y + yearBias)\n-      const args = match === 'BB' ? [year.slice(-2), 2] : [year, 4]\n+      const args = match.length === 2 ? [year.slice(-2), 2] : [year, 4]\n       return a || this.$utils().s(...args, '0')\n     })\n     return oldFormat.bind(this)(result)"
+  }
+]

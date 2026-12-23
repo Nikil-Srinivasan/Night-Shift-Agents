@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "8ba4a34f873436546f6b4bf973bb7fc6c28e06b4",
+    "filename": "test/plugin/duration.test.js",
+    "status": "modified",
+    "additions": 11,
+    "deletions": 4,
+    "changes": 15,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/3940917e5e69edd813911a1b4cbd3742b61e2ce6/test%2Fplugin%2Fduration.test.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/3940917e5e69edd813911a1b4cbd3742b61e2ce6/test%2Fplugin%2Fduration.test.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/test%2Fplugin%2Fduration.test.js?ref=3940917e5e69edd813911a1b4cbd3742b61e2ce6",
+    "patch": "@@ -267,18 +267,25 @@ describe('Days', () => {\n })\n \n describe('Weeks', () => {\n-  expect(dayjs.duration(1000000000).weeks()).toBe(1)\n-  expect(dayjs.duration(1000000000).asWeeks().toFixed(2)).toBe('1.65')\n+  it('Week duration', () => {\n+    expect(dayjs.duration(1000000000).weeks()).toBe(1)\n+    expect(dayjs.duration(1000000000).asWeeks().toFixed(2)).toBe('1.65')\n+  })\n })\n \n describe('Month', () => {\n+    it('Month duration', () => {\n   expect(dayjs.duration(10000000000).months()).toBe(3)\n   expect(dayjs.duration({ months: 3 }).asMonths()).toBe(3)\n })\n \n+})\n+\n describe('Years', () => {\n-  expect(dayjs.duration(100000000000).years()).toBe(3)\n-  expect(dayjs.duration(100000000000).asYears().toFixed(2)).toBe('3.17')\n+  it('Year duration', () => {\n+    expect(dayjs.duration(100000000000).years()).toBe(3)\n+    expect(dayjs.duration(100000000000).asYears().toFixed(2)).toBe('3.17')\n+  })\n })\n \n describe('prettyUnit', () => {"
+  }
+]

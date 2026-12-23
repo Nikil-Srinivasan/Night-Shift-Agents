@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "194a10161e24b17e034d7062395b1014cfc31db4",
+    "filename": "test/plugin/duration.test.js",
+    "status": "modified",
+    "additions": 8,
+    "deletions": 6,
+    "changes": 14,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/67d30686b8fe5a34496032ab0710844ab28d11f2/test%2Fplugin%2Fduration.test.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/67d30686b8fe5a34496032ab0710844ab28d11f2/test%2Fplugin%2Fduration.test.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/test%2Fplugin%2Fduration.test.js?ref=67d30686b8fe5a34496032ab0710844ab28d11f2",
+    "patch": "@@ -159,12 +159,14 @@ describe('Clone', () => {\n })\n \n describe('Milliseconds', () => {\n-  expect(dayjs.duration(500).milliseconds()).toBe(500)\n-  expect(dayjs.duration(1500).milliseconds()).toBe(500)\n-  expect(dayjs.duration(15000).milliseconds()).toBe(0)\n-  expect(dayjs.duration(500).asMilliseconds()).toBe(500)\n-  expect(dayjs.duration(1500).asMilliseconds()).toBe(1500)\n-  expect(dayjs.duration(15000).asMilliseconds()).toBe(15000)\n+  it('returns correct milliseconds', () => {\n+    expect(dayjs.duration(500).milliseconds()).toBe(500)\n+    expect(dayjs.duration(1500).milliseconds()).toBe(500)\n+    expect(dayjs.duration(15000).milliseconds()).toBe(0)\n+    expect(dayjs.duration(500).asMilliseconds()).toBe(500)\n+    expect(dayjs.duration(1500).asMilliseconds()).toBe(1500)\n+    expect(dayjs.duration(15000).asMilliseconds()).toBe(15000)\n+  })\n })\n \n describe('Milliseconds', () => {"
+  }
+]

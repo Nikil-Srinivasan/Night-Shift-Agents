@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "7a4fcab3c052e497b882f29e520fd7178500a571",
+    "filename": "build/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/dc96de6c4b07ca80d1d832a0e7f11b60012e0dac/build%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/dc96de6c4b07ca80d1d832a0e7f11b60012e0dac/build%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/build%2Findex.js?ref=dc96de6c4b07ca80d1d832a0e7f11b60012e0dac",
+    "patch": "@@ -69,4 +69,4 @@ async function listLocaleJson(localeArr) {\n   } catch (e) {\n     console.error(e) // eslint-disable-line no-console\n   }\n-})()\n+})().catch(console.error);"
+  }
+]

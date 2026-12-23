@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "76b602777d2379f1f78218511063b092abb7bf5d",
+    "filename": "build/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/2b9bb196660845fd56c250807c0672526cf0bc66/build%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/2b9bb196660845fd56c250807c0672526cf0bc66/build%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/build%2Findex.js?ref=2b9bb196660845fd56c250807c0672526cf0bc66",
+    "patch": "@@ -57,7 +57,7 @@ async function listLocaleJson(localeArr) {\n       }))\n     }\n \n-    build(configFactory({\n+    await build(configFactory({\n       input: './src/index.js',\n       fileName: './dayjs.min.js'\n     }))"
+  }
+]

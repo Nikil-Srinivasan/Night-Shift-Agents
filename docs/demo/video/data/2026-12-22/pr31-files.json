@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "b5a9f24020faa424309cb5de9f47b7cd335c3639",
+    "filename": "src/plugin/customParseFormat/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/223c214a2cc1fd245df34e00ea4ea8cb8b6244d7/src%2Fplugin%2FcustomParseFormat%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/223c214a2cc1fd245df34e00ea4ea8cb8b6244d7/src%2Fplugin%2FcustomParseFormat%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2FcustomParseFormat%2Findex.js?ref=223c214a2cc1fd245df34e00ea4ea8cb8b6244d7",
+    "patch": "@@ -9,7 +9,7 @@ const match4 = /\\d{4}/ // 0000 - 9999\n const match1to2 = /\\d\\d?/ // 0 - 99\n const matchSigned = /[+-]?\\d+/ // -inf - inf\n const matchOffset = /[+-]\\d\\d:?(\\d\\d)?|Z/ // +00:00 -00:00 +0000 or -0000 +00 or Z\n-const matchWord = /\\d*[^-_:/,()\\s\\d]+/ // Word\n+const matchWord = /(?:\\d+)?[^-_:/,()\\s\\d]+/ // Word\n \n let locale = {}\n "
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "376f2ae8be961e273fc5f2fbd9e9b5b53392ffa4",
+    "filename": "test/plugin/duration.test.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/a6dd79ad61fd38b7ba67a2dda4983b3bc755d071/test%2Fplugin%2Fduration.test.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/a6dd79ad61fd38b7ba67a2dda4983b3bc755d071/test%2Fplugin%2Fduration.test.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/test%2Fplugin%2Fduration.test.js?ref=a6dd79ad61fd38b7ba67a2dda4983b3bc755d071",
+    "patch": "@@ -244,7 +244,7 @@ describe('Seconds', () => {\n describe('Minutes', () => {\n   expect(dayjs.duration(100000).minutes()).toBe(1)\n   it('minutes', () => { expect(dayjs.duration(61000).minutes()).toBe(1); });\n-  expect(dayjs.duration(100000).asMinutes().toFixed(2)).toBe('1.67')\n+  it('asMinutes', () => { expect(dayjs.duration(100000).asMinutes().toFixed(2)).toBe('1.67') });\n })\n \n describe('Hours', () => {"
+  }
+]

@@ -6,7 +6,9 @@ A crew of five Omega agents that fixes SonarQube issues in a real codebase while
 
 Built for the WeMakeDevs Nightshift Hackathon (17–23 Dec 2026): https://www.wemakedevs.org/hackathons/nightshift
 
-> **Status:** the code and its automated tests are complete. On the night of 20 December 2026 the crew ran unattended for 7h 5m against the real target repo and merged 5 fixes. About 53 minutes of that was work; the rest was a planned hour between fixes.
+> **Status:** on the night of 22 December 2026 the crew ran unattended for 6h 4m on a local model. It tried 19 fixes and merged 10, but SonarQube still shows 5 of those 10 issues open, and the quality gate on main ended at `ERROR`. See [Results](#results).
+>
+> **Demo video:** https://youtu.be/IC4f4gsRyqU
 
 ## The chore
 
@@ -212,19 +214,19 @@ The log shows where it continued, for example `resumed at step run_tests of issu
   TARGET_TEST_COMMAND="npm ci && TZ=UTC npx jest --coverage=false -t '^(?!.*parses the fall-back overlap)'"
   ```
 
-- **Pull requests opened by the crew:** [all merged pull requests](https://github.com/Nikil-Srinivasan/dayjs/pulls?q=is%3Apr+is%3Amerged): [PR #1](https://github.com/Nikil-Srinivasan/dayjs/pull/1) from a supervised run, and [#2](https://github.com/Nikil-Srinivasan/dayjs/pull/2) to [#6](https://github.com/Nikil-Srinivasan/dayjs/pull/6) from the night
+- **Pull requests opened by the crew:** [all merged pull requests](https://github.com/Nikil-Srinivasan/dayjs/pulls?q=is%3Apr+is%3Amerged). 22 Dec night: #21 to #39. 20 Dec: [PR #1](https://github.com/Nikil-Srinivasan/dayjs/pull/1) from a supervised run, and #2 to #6 from the night
 - **Planted bugs:** none. The team did not add any bugs on purpose
 
 ## Tools used
 
 | Tool | Used for |
 |---|---|
-| **Tirion** | The main build tool: it wrote this repo's code, tests and docs from the team's prompts. It also writes the fixes during a night |
+| **Tirion** | Writes every fix during a night, and built much of this repo from the team's prompts. See [Who built what](#who-built-what) and [docs/tirion-sessions/](docs/tirion-sessions/) |
 | **Omega** (Future AGI) | Runs the agents: `@future-agi/omega-core`, `@future-agi/omega-sdk` and `@future-agi/omega-memory` 1.5.0 |
 | **SonarQube Cloud** | Source of the issues, the quality gate for every fix, and analysis of this repo |
 | **GitHub and GitHub Actions** | Pull requests and CI |
 | **Node.js, ESLint** | Runtime, test runner and linting |
-| **Claude Code** | Planning and drafting the team's social media posts, and editing this README |
+| **Claude Code** | Parts of the crew's code (see [Who built what](#who-built-what)), the social media posts, and README edits |
 
 ## Development
 
@@ -237,6 +239,41 @@ npm run coverage   # writes coverage/lcov.info and requires 80% of lines
 CI runs lint and tests with coverage on every pull request and on `main`, then the SonarQube Cloud scan, which uploads `coverage/lcov.info` so SonarQube shows coverage. The scan reads `sonar-project.properties`: sources in `src`, tests in `test`. It needs the Actions secret `SONAR_TOKEN`, and Automatic Analysis turned off in the project's SonarQube Cloud settings, because the two cannot run together. The optional Actions variables `SONAR_PROJECT_KEY`, `SONAR_ORG` and `SONAR_REGION` (`us` or `eu`, default `eu`) override the file. Pull requests from forks get no secrets, so they are not analysed.
 
 ## Results
+
+**Night of 22 December 2026**, 19:13 to 01:33 IST, on a local Ollama model. All numbers are from the [morning report](reports/morning-2026-12-22.md), which cites the [log](runs/night-shift-2026-12-22.log).
+
+| | |
+|---|---|
+| Hours worked | **6h 4m**, not counting 15m down before restarts. 4h 53m of that was planned waits between fixes, so 1h 11m was work |
+| Fix attempts | **19**, on 15 issues |
+| Retries with feedback | **4** (counted in the 19) |
+| Merged | **10**: PRs #21–#26, #29, #31, #32, #39 |
+| Rejected by the Tester | **0** |
+| Restarts survived | **3**. 19:16 IST: a team member ran `kill -9` by hand during `run_tirion` (a plug-pull test). 19:33 IST: a deliberate manual restart, to load the flagged-line check into the running crew. 19:56 IST: the supervisor's own automatic `kill -9` during `wait_for_gate` of PR #23. All three resumed with no step logged twice |
+| Gate on main | **`ERROR`** at `3e49293e15fe`: `new_duplicated_lines_density=6.7 (fails if > 3)` |
+| Stopped because | no issues left |
+| Cost | local model, no API cost |
+
+**What went badly:**
+
+- **The quality gate on main fails.** The merged changes pushed duplicated lines in new code to 6.7% (the limit is 3%). Each PR passed its own gate, but main as a whole did not. A human needs to fix this.
+- **5 of the 10 merges did not remove their issue.** SonarQube still shows the issues of [#21](https://github.com/Nikil-Srinivasan/dayjs/pull/21), [#29](https://github.com/Nikil-Srinivasan/dayjs/pull/29), [#31](https://github.com/Nikil-Srinivasan/dayjs/pull/31), [#32](https://github.com/Nikil-Srinivasan/dayjs/pull/32) and [#39](https://github.com/Nikil-Srinivasan/dayjs/pull/39) open on main (`issue_status="still open"`). The report lists them for a human.
+  - After #21 changed the wrong block, the Fixer began rejecting any change that does not touch the flagged line. That rejected 2 attempts. It did not catch #29–#39, which did touch their line but still left the issue open.
+- **9 attempts failed:** 4 × Tirion changed nothing, 3 × the tests failed, and 2 × the change missed the flagged line. 5 issues were given up.
+
+### Proof of the plug-pull
+
+The `event=resume` lines from [the log](runs/night-shift-2026-12-22.log) (lines 5, 22, 57; the project key is left out):
+
+```
+2026-12-22T13:46:44.330Z seq=5 event=resume message="resumed at step run_tirion of issue AaKPZmxSd-j9UU8pCF8r" sonar=eu model=local
+2026-12-22T14:03:23.699Z seq=22 event=resume message="resumed between fixes" sonar=eu model=local
+2026-12-22T14:26:14.598Z seq=57 event=resume message="resumed at step wait_for_gate of issue AaKPZmxSd-j9UU8pCF8t" sonar=eu model=local
+```
+
+The third is the planned plug-pull. [`runs/supervisor-2026-12-22.txt`](runs/supervisor-2026-12-22.txt) logs `14:26:09Z plug-pull: kill -9 pid=46524 during wait_for_gate (pr=23)`, about 5 s after PR #23 was opened. The crew came back about 5 s later, waited for the gate, and merged #23 once. The report finds no step logged twice for any of the 3 restarts, and the night's 10 PRs are 10 different ones.
+
+### Earlier: 20 December 2026
 
 A supervised run on 20 December 2026 fixed one issue in about 3 minutes, at an estimated cost of $0.17: [PR #1](https://github.com/Nikil-Srinivasan/dayjs/pull/1), [report](reports/morning-2026-12-20.md), [log](runs/night-shift-2026-12-20.log).
 
@@ -251,16 +288,20 @@ A supervised run on 20 December 2026 fixed one issue in about 3 minutes, at an e
 
 The night and the afternoon run share one [log](runs/night-shift-2026-12-20.log) (the night starts at line 19) and one [morning report](reports/morning-2026-12-20.md).
 
-**Demo video:** built from this log, the report, the pull requests and the resume test by `node docs/demo/video/build.mjs`. Link: to be added after upload.
+**Demo video:** https://youtu.be/IC4f4gsRyqU. It is built from the 22 Dec log, supervisor log, report and PRs by `node docs/demo/video/build.mjs` (`NIGHT=2026-12-20` rebuilds the older one).
 
-## Team
+## Who built what
 
-| Name | Role |
+Neither git nor Tirion records which tool wrote each line. This table combines the Tirion session records in [docs/tirion-sessions/](docs/tirion-sessions/), the commit history, and what the team says.
+
+| Who | What |
 |---|---|
-| Nikil Srinivasan | Captain, quality and SonarQube |
-| Sandhoshsivan M | Omega orchestration and reliability |
-| Kapilesh C | Tirion and agent lead |
-| Hari Priya | Report, demo and docs |
+| **Tirion** | Every fix during a night, in the crew's clone of the target. In this repo, from the sessions recorded: the CI and SonarQube Automatic Analysis fix, running the Fixer against the real Tirion, `MINUTES_BETWEEN_FIXES`, setup checks, local-model and Ollama support, the 20 Dec results and the first demo video, the Tester agent (`src/agents/tester.js`, `tester-scenarios.js`, committed in `f9cefd1`), the supervisor's plug-pull fix, the 22 Dec demo video, and these docs. The first core commits (18 Dec, 19:25–23:11 IST: resume, Scout, Fixer, Gatekeeper, Reporter, limits) were also made with Tirion, in sessions not recorded on this machine. Almost all of this repo was built with Tirion |
+| **Claude Code** | A few targeted fixes: the Sonar/test → Tirion feedback loop (`15f6ebd`), the retry logic, and the Reporter's per-run split and planned-wait accounting (`15f6ebd`, `f9cefd1`). Also the flagged-line check (`flaggedCode`/`touchesLines` in `src/agents/fixer.js`) and the first version of `scripts/night-supervisor.sh` (Tirion later fixed its plug-pull pattern) |
+| **Nikil Srinivasan** | Captain, SonarQube Cloud setup, submission |
+| **Sandhoshsivan M** | Most of the commits. Ran the nights and the supervisor. Omega orchestration and reliability |
+| **Kapilesh C** | Tirion and agent lead |
+| **Haripriya P** | Report, demo and docs |
 
 ## License
 

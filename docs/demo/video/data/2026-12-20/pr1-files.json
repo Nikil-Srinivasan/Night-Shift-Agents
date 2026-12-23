@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "f45606187e5cf58dd7b646edfd231ab0fa4d997f",
+    "filename": "test/browser.spec.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/693a8a2a04729e53191f0bdb19702ea7f22a97c2/test%2Fbrowser.spec.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/693a8a2a04729e53191f0bdb19702ea7f22a97c2/test%2Fbrowser.spec.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/test%2Fbrowser.spec.js?ref=693a8a2a04729e53191f0bdb19702ea7f22a97c2",
+    "patch": "@@ -3,7 +3,7 @@\n // Checkout our unit test files in test/*.test.js\n describe('Install', function () {\n   it('window.dayjs ', function () {\n-    if (!window.dayjs) throw new Error('No window.dayjs')\n+    expect(window.dayjs).toBeTruthy()\n   })\n })\n "
+  }
+]

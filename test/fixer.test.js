@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createFixerSteps, fixPrompt, testFeedback } from "../src/agents/fixer.js";
+import { createFixerSteps, fixPrompt, flaggedCode, testFeedback, touchesLines } from "../src/agents/fixer.js";
 import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
 import { createState, loadState, saveState } from "../src/core/state.js";
@@ -113,7 +113,10 @@ test("Tirion runs headlessly in the clone, without the crew's tokens", async (t)
   const [{ args, cwd, env, stdin }] = f.calls();
   const valueOf = (flag) => args[args.indexOf(flag) + 1];
   assert.equal(cwd, f.clone);
-  assert.equal(valueOf("--prompt"), fixPrompt(ISSUE));
+  const base = join(f.clone, "..", "base-cart.js");
+  writeFileSync(base, gitIn(f.remote, "show", "trunk:cart.js"));
+  assert.equal(valueOf("--prompt"), fixPrompt({ ...ISSUE, flagged: flaggedCode(base, ISSUE.startLine, ISSUE.endLine) }));
+  assert.match(valueOf("--prompt"), /the flagged lines start with >:\n<<<\n/);
   assert.equal(valueOf("--prompt-permission-mode"), "fail-on-ask");
   assert.equal(valueOf("--deny-tool"), "shell");
   assert.equal(valueOf("--timeout"), "30");
@@ -397,4 +400,26 @@ test("in a night, a failed fix is logged and recorded so it is not picked again"
   assert.match(log, /step=run_tests .*message="Fixer handed js:S1481 in cart.js to Tirion -> tests failed \(exit 3\) -> discarded"/);
   assert.match(log, /step=record_outcome .*outcome=failed reason="tests failed \(exit 3\)" spent_usd=0.25/);
   assert.deepEqual(readdirSync(join(root, "runs")).length, 1);
+});
+
+test("the flagged code is shown numbered, with the flagged lines marked", (t) => {
+  const path = join(tempDir(t), "a.js");
+  writeFileSync(path, Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"));
+  assert.equal(flaggedCode(path, 5, 6), ["  2: line 2", "  3: line 3", "  4: line 4", "> 5: line 5", "> 6: line 6", "  7: line 7", "  8: line 8", "  9: line 9"].join("\n"));
+  assert.equal(flaggedCode(path, 1), ["> 1: line 1", "  2: line 2", "  3: line 3", "  4: line 4"].join("\n"));
+  assert.equal(flaggedCode(path, null), null);
+  assert.equal(flaggedCode(join(tempDir(t), "gone.js"), 3), null);
+  assert.match(fixPrompt({ ...ISSUE, flagged: "> 2: x" }), /<<<\n> 2: x\n>>>\nChange the flagged lines\./);
+  assert.doesNotMatch(fixPrompt(ISSUE), /flagged lines/);
+});
+
+test("a change must touch the flagged lines, or insert right next to them", () => {
+  const hunks = (...headers) => headers.map((header) => `${header}\n-old\n+new`).join("\n");
+  assert.equal(touchesLines(hunks("@@ -245,3 +245,5 @@"), 245), true); // the flagged lines rewritten
+  assert.equal(touchesLines(hunks("@@ -244,0 +245 @@", "@@ -247,0 +249 @@"), 245), true); // wrapped in a block
+  assert.equal(touchesLines(hunks("@@ -250 +250 @@"), 250), true);
+  assert.equal(touchesLines(hunks("@@ -251,2 +251,4 @@"), 245), false); // the block below it instead
+  assert.equal(touchesLines(hunks("@@ -240,2 +240,2 @@"), 245, 247), false);
+  assert.equal(touchesLines(hunks("@@ -240,6 +240,2 @@"), 245, 247), true);
+  assert.equal(touchesLines("", 245), false);
 });
