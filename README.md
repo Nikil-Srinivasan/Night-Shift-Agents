@@ -274,14 +274,16 @@ CI runs lint and tests with coverage on every pull request and on `main`, then t
 | Rejected by the Tester | **0** |
 | Restarts survived | **3**. 19:16 IST: a team member ran `kill -9` by hand during `run_tirion` (a plug-pull test). 19:33 IST: a deliberate manual restart, to load the flagged-line check into the running crew. 19:56 IST: the supervisor's own automatic `kill -9` during `wait_for_gate` of PR #23. All three resumed with no step logged twice |
 | Gate on main | **`ERROR`** at `3e49293e15fe`: `new_duplicated_lines_density=6.7 (fails if > 3)` |
+| After the night | [PR #40](https://github.com/Nikil-Srinivasan/dayjs/pull/40) removed the duplicated test blocks by hand-guided Tirion; the gate on main is now **`OK`** (`new_duplicated_lines_density=0.0`, analysed at merge commit `6dc38b8`) |
 | Stopped because | no issues left |
 | Cost | local model, no API cost |
 
 **What went badly:**
 
-- **The quality gate on main fails.** The merged changes pushed duplicated lines in new code to 6.7% (the limit is 3%). Each PR passed its own gate, but main as a whole did not. A human needs to fix this.
+- **The quality gate on main fails.** The merged changes pushed duplicated lines in new code to 6.7% (the limit is 3%). Each PR passed its own gate, but main as a whole did not. Fixed after the night by hand in [PR #40](https://github.com/Nikil-Srinivasan/dayjs/pull/40) (see the table above).
 - **5 of the 10 merges did not remove their issue.** SonarQube still shows the issues of [#21](https://github.com/Nikil-Srinivasan/dayjs/pull/21), [#29](https://github.com/Nikil-Srinivasan/dayjs/pull/29), [#31](https://github.com/Nikil-Srinivasan/dayjs/pull/31), [#32](https://github.com/Nikil-Srinivasan/dayjs/pull/32) and [#39](https://github.com/Nikil-Srinivasan/dayjs/pull/39) open on main (`issue_status="still open"`). The report lists them for a human.
   - After #21 changed the wrong block, the Fixer began rejecting any change that does not touch the flagged line. That rejected 2 attempts. It did not catch #29–#39, which did touch their line but still left the issue open.
+  - Why the 4 `javascript:S8786` fixes (#29, #31, #32, #39) stayed open: the rule flags regular expressions with non-linear backtracking, and each fix only rewrote its regex into an equivalent one (`k{1,2}` → `kk?`, `\d*` → `(?:\d+)?`, a capture group dropped, `BBBB|BB` → `B{2,4}`). That left the slow part in place, so SonarCloud still flags the same lines. The likely culprits are `\[[^\]]+]`, which rescans to the end of the input after a `[` with no closing `]`, and the `\d*` in front of the word class. SonarCloud's issues don't say which part of the pattern backtracks.
 - **9 attempts failed:** 4 × Tirion changed nothing, 3 × the tests failed, and 2 × the change missed the flagged line. 5 issues were given up.
 
 ### Proof of the plug-pull
