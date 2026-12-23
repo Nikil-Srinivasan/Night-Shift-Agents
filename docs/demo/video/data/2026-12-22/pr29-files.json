@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "2656bd0f8fa734e9234da3df8fd7e604f594b030",
+    "filename": "src/plugin/advancedFormat/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/46f24ecf96c6788fee77e6cc0f521daafcd0178f/src%2Fplugin%2FadvancedFormat%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/46f24ecf96c6788fee77e6cc0f521daafcd0178f/src%2Fplugin%2FadvancedFormat%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2FadvancedFormat%2Findex.js?ref=46f24ecf96c6788fee77e6cc0f521daafcd0178f",
+    "patch": "@@ -12,7 +12,7 @@ export default (o, c) => { // locale needed later\n \n     const utils = this.$utils()\n     const str = formatStr || FORMAT_DEFAULT\n-    const result = str.replace(/\\[([^\\]]+)]|Q|wo|ww|w|WW|W|zzz|z|gggg|GGGG|Do|X|x|k{1,2}|S/g, (match) => {\n+    const result = str.replace(/\\[([^\\]]+)]|Q|wo|ww|w|WW|W|zzz|z|gggg|GGGG|Do|X|x|kk?|S/g, (match) => {\n       switch (match) {\n         case 'Q':\n           return Math.ceil((this.$M + 1) / 3)"
+  }
+]

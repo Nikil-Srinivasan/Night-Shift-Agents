@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "dc92b2f5f9d3796e9816834c04d3dbc31ef202ed",
+    "filename": "src/plugin/localizedFormat/utils.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/15378866188c5c223c030b77a46834062a427dff/src%2Fplugin%2FlocalizedFormat%2Futils.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/15378866188c5c223c030b77a46834062a427dff/src%2Fplugin%2FlocalizedFormat%2Futils.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2FlocalizedFormat%2Futils.js?ref=15378866188c5c223c030b77a46834062a427dff",
+    "patch": "@@ -1,6 +1,6 @@\n // eslint-disable-next-line import/prefer-default-export\n export const t = format =>\n-  format.replace(/(\\[[^\\]]+])|(MMMM|MM|DD|dddd)/g, (_, a, b) => a || b.slice(1))\n+  format.replace(/\\[[^\\]]+]|(?:MMMM|MM|DD|dddd)/g, match => match.startsWith('[') ? match : match.slice(1))\n \n export const englishFormats = {\n   LTS: 'h:mm:ss A',"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "18e7c418aca5afafad98ea2236ed2214ef0f53ec",
+    "filename": "src/plugin/timezone/index.js",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/dd15d05e20d91d67a667bfb268b0fe5393f3bd58/src%2Fplugin%2Ftimezone%2Findex.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/dd15d05e20d91d67a667bfb268b0fe5393f3bd58/src%2Fplugin%2Ftimezone%2Findex.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/src%2Fplugin%2Ftimezone%2Findex.js?ref=dd15d05e20d91d67a667bfb268b0fe5393f3bd58",
+    "patch": "@@ -142,7 +142,7 @@ export default (o, c, d) => {\n     }\n     const localTs = d.utc(input, parseFormat).valueOf()\n     if (Number.isNaN(localTs)) {\n-      const ins = d(NaN)\n+      const ins = d(Number.NaN)\n       ins.$x.$timezone = timezone\n       return ins\n     }"
+  }
+]

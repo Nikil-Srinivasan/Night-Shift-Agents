@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "61efe174ad15a11ab914731d1afac40059033f50",
+    "filename": "test/plugin/duration.test.js",
+    "status": "modified",
+    "additions": 9,
+    "deletions": 7,
+    "changes": 16,
+    "blob_url": "https://github.com/Nikil-Srinivasan/dayjs/blob/4cc08c86b91d036284e4c1f2d07692b934357903/test%2Fplugin%2Fduration.test.js",
+    "raw_url": "https://github.com/Nikil-Srinivasan/dayjs/raw/4cc08c86b91d036284e4c1f2d07692b934357903/test%2Fplugin%2Fduration.test.js",
+    "contents_url": "https://api.github.com/repos/Nikil-Srinivasan/dayjs/contents/test%2Fplugin%2Fduration.test.js?ref=4cc08c86b91d036284e4c1f2d07692b934357903",
+    "patch": "@@ -277,13 +277,15 @@ describe('Years', () => {\n \n describe('prettyUnit', () => {\n   const d = dayjs.duration(2, 's')\n-  expect(d.toISOString()).toBe('PT2S')\n-  expect(d.as('seconds')).toBe(2)\n-  expect(d.get('s')).toBe(2)\n-  expect(dayjs.duration({\n-    M: 12,\n-    m: 12\n-  }).toISOString()).toBe('P12MT12M')\n+  it('should produce correct ISO strings', () => {\n+    expect(d.toISOString()).toBe('PT2S')\n+    expect(d.as('seconds')).toBe(2)\n+    expect(d.get('s')).toBe(2)\n+    expect(dayjs.duration({\n+      M: 12,\n+      m: 12\n+    }).toISOString()).toBe('P12MT12M')\n+  })\n })\n \n describe('Format', () => {"
+  }
+]

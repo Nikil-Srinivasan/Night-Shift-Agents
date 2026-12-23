@@ -58,7 +58,38 @@ export function fixSummary(answer) {
 }
 
 /** The issue's text comes from SonarQube and the target's code, so it is quoted and marked as data. */
-export function fixPrompt({ issueKey, rule, file, startLine, endLine, message, retryFeedback, reviewFeedback }) {
+const CONTEXT_LINES = 3;
+
+/**
+ * The flagged lines with a few lines around them, numbered and with the flagged ones marked by ">", so
+ * Tirion does not have to count lines to find them. Null when the issue has no line or the file is gone.
+ */
+export function flaggedCode(path, startLine, endLine = startLine) {
+  if (!startLine || !existsSync(path)) return null;
+  const last = endLine ?? startLine;
+  const lines = readFileSync(path, "utf8").replace(/\n$/, "").split("\n");
+  const shown = [];
+  for (let n = Math.max(1, startLine - CONTEXT_LINES); n <= Math.min(lines.length, last + CONTEXT_LINES); n++) {
+    shown.push(`${n >= startLine && n <= last ? ">" : " "} ${n}: ${lines[n - 1]}`);
+  }
+  return shown.join("\n").slice(0, FEEDBACK_CHARS);
+}
+
+/**
+ * True when a `git diff -U0` of one file changes a line from startLine to endLine, or inserts right next
+ * to one: wrapping flagged lines in a block, for example, only inserts lines around them.
+ */
+export function touchesLines(diffText, startLine, endLine = startLine) {
+  for (const [, from, count] of diffText.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)) {
+    const first = Number(from);
+    const size = count === undefined ? 1 : Number(count);
+    const last = size === 0 ? first + 1 : first + size - 1;
+    if (first <= (endLine ?? startLine) && last >= startLine) return true;
+  }
+  return false;
+}
+
+export function fixPrompt({ issueKey, rule, file, startLine, endLine, message, retryFeedback, reviewFeedback, flagged }) {
   const lines = startLine === endLine ? startLine : `${startLine}-${endLine}`;
   return [
     "Fix one SonarQube issue in this repository.",
@@ -69,6 +100,16 @@ export function fixPrompt({ issueKey, rule, file, startLine, endLine, message, r
     `- File: ${JSON.stringify(file)}`,
     `- Line: ${startLine ? lines : "the whole file"}`,
     `- Message: ${JSON.stringify(message)}`,
+    ...(flagged
+      ? [
+          "",
+          "The code at that place, with line numbers; the flagged lines start with >:",
+          "<<<",
+          flagged,
+          ">>>",
+          "Change the flagged lines. A change anywhere else does not fix this issue and is discarded.",
+        ]
+      : []),
     "",
     "Fix only this issue, with the smallest change that resolves it. Leave every other issue alone.",
     "Keep the behaviour the same unless the issue is a bug; then add or update a test for it.",
@@ -224,7 +265,20 @@ export function createFixerSteps({
     else if (files.some(isProtectedFile)) problem = "change touches a protected file";
     else if (deleted.some(isTest)) problem = "change deletes tests";
     else if (addedLines.some((line) => SUPPRESSION.test(line))) problem = "change suppresses a rule";
-    return { files, problem };
+    else if (!(await touchesFlagged(baseSha, files))) problem = `change missed the flagged line ${state.current.startLine}`;
+    return { files, problem, missed: problem?.startsWith("change missed") ?? false };
+  }
+
+  /** A fix must change the lines SonarQube flagged; one elsewhere leaves the issue open even if merged. */
+  async function touchesFlagged(baseSha, files) {
+    const { file, startLine, endLine } = state.current;
+    if (!startLine) return true;
+    // A line past the end of the file is out of date, so there is nothing to check it against.
+    const base = await git(["show", `${baseSha}:${file}`]).catch(() => null);
+    if (base === null || base.split("\n").length < startLine) return true;
+    if (!files.includes(file)) return false;
+    const text = await git(["diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "-U0", baseSha, "--", file]);
+    return touchesLines(text, startLine, endLine);
   }
 
   /** Each attempt and its full budget are on disk before Tirion starts, so a crash cannot hide spending. */
@@ -241,7 +295,11 @@ export function createFixerSteps({
       save();
       await checkout(fix.baseSha, fix.branch);
       result = await tirion.run({
-        prompt: fixPrompt({ ...fix, reviewFeedback: fix.lastReview?.comment ?? null }),
+        prompt: fixPrompt({
+          ...fix,
+          reviewFeedback: fix.lastReview?.comment ?? null,
+          flagged: flaggedCode(join(clone, fix.file), fix.startLine, fix.endLine),
+        }),
         cwd: clone,
         sessionId: fix.sessionId,
         resultFile: fixFile(`${fix.retryFeedback ? "-retry" : ""}-a${fix.attempt}.json`),
@@ -329,9 +387,17 @@ export function createFixerSteps({
           Object.assign(details, { attempt: state.current.attempt, exit, class: classification, ...cost });
           if (!ok) return discard(reason, details);
         }
-        const { files, problem } = await collectPatch(state.current.baseSha);
+        const { files, problem, missed } = await collectPatch(state.current.baseSha);
         details.files = files.length;
-        if (problem) return discard(problem, details);
+        if (problem && !missed) return discard(problem, details);
+        if (problem) {
+          // Back at the base, the flagged code is shown again with the reason, if the issue gets another try.
+          const { file, startLine, endLine } = state.current;
+          const result = await discard(problem, details);
+          const where = startLine === endLine || !endLine ? `line ${startLine}` : `lines ${startLine}-${endLine}`;
+          const code = flaggedCode(join(clone, file), startLine, endLine);
+          return { ...result, feedback: `The change did not touch ${where} of ${file}, which SonarQube flagged:\n${code}` };
+        }
         // The run's own words about the change, so the pull request's description can state them. A run
         // that said nothing leaves it unset and the description simply omits those lines.
         const summary = answer ? fixSummary(answer) : null;

@@ -39,9 +39,15 @@ const scenarios = {
   nothing: () => {},
   // A different change for each issue.
   marks: () => appendFileSync("cart.js", `// ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}\n`),
-  // As `marks`, and the run ends its answer with what it changed and why, as the fix prompt asks.
+  // As `marks`, but on line 2, the line the Fixer's test issue flags, so the flagged-line check accepts it.
+  "marks-line-2": () => {
+    const lines = readFileSync("cart.js", "utf8").split("\n");
+    lines[1] = `${lines[1]} // ${/Issue key: (\S+)/.exec(valueOf("--prompt"))[1]}`;
+    writeFileSync("cart.js", lines.join("\n"));
+  },
+  // As `marks-line-2`, and the run ends its answer with what it changed and why, as the fix prompt asks.
   summarises: () => {
-    scenarios.marks();
+    scenarios["marks-line-2"]();
     finish(0, "success", undefined, 3, undefined, "Root cause: the local was never read.\nFix: the unused local is gone.\nArea: cart.js");
   },
   // As `marks`, then still busy for 2 seconds, long enough to pull the plug in the middle of the run.
