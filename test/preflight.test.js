@@ -68,6 +68,30 @@ test("a project without an analysis and an archived repo are refused", async (t)
   assert.match(problems.GitHub, /archived/);
 });
 
+test("a second review token is checked only when one is set, and it must be another account", async (t) => {
+  const withToken = (t, who, repo = { archived: false, permissions: { push: true } }) => {
+    const root = setup(t);
+    writeFileSync(join(root, ".env"), `${ENV}\nREVIEW_GITHUB_TOKEN=fake-review\n`);
+    // The services answer as they do everywhere else; only the target repo and `/user` differ here.
+    const answers = services({ "/repos/owner/shop": repo });
+    mockFetch(t, (url, call, request) =>
+      url.pathname === "/user" ? Response.json({ login: who[request.headers.Authorization] }) : answers(url, call, request),
+    );
+    return root;
+  };
+
+  // Two accounts: the reviewer can approve a pull request the crew opened.
+  const fine = withToken(t, { "Bearer fake-github": "crew", "Bearer fake-review": "reviewer" });
+  assert.deepEqual(await check(fine), { Tirion: null, SonarQube: null, GitHub: null, "Review token": null });
+
+  // One account twice: GitHub would refuse every approval.
+  const same = withToken(t, { "Bearer fake-github": "crew", "Bearer fake-review": "crew" });
+  assert.match((await check(same))["Review token"], /the same account as GITHUB_TOKEN/);
+
+  const weak = withToken(t, { "Bearer fake-github": "crew", "Bearer fake-review": "reviewer" }, { archived: false, permissions: { push: false } });
+  assert.match((await check(weak))["Review token"], /no write access/);
+});
+
 test("a night does not start with a problem, and --check never starts one", async (t) => {
   const root = setup(t);
   const run = async (args, problem) => {

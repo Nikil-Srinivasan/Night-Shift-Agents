@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import { createFixerSteps } from "../src/agents/fixer.js";
 import { createGatekeeperSteps } from "../src/agents/gatekeeper.js";
+import { createReviewerSteps } from "../src/agents/reviewer.js";
 import { loadConfig } from "../src/config.js";
 import { createCrew, runNight } from "../src/index.js";
 import { clonePath } from "../src/tools/git.js";
@@ -25,5 +26,7 @@ const crew = (options) => ({
   ...createCrew(options),
   fixer: createFixerSteps({ ...options, remoteUrl, tirion }),
   gatekeeper: createGatekeeperSteps({ ...options, github }),
+  // The Reviewer too: without this it would run the real Tirion, not the stand-in the caller named.
+  reviewer: createReviewerSteps({ ...options, github, tirion }),
 });
 await runNight({ config, dryRun: false, root, crew });

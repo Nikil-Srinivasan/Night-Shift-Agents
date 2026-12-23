@@ -1,5 +1,5 @@
 // npm run demo:plug-pull: runs the real crew against local stand-ins for GitHub, SonarQube and Tirion,
-// pulls the plug (SIGKILL) in the middle of run_tirion and again right after a pull request is merged,
+// pulls the plug (SIGKILL) right after a pull request is opened and again right after one is merged,
 // restarts it each time, and shows that nothing was done twice. It needs no accounts and no network.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -55,7 +55,7 @@ const lineCount = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim(
 const root = realpathSync(mkdtempSync(join(tmpdir(), "night-crew-demo-")));
 const remote = makeTarget(root);
 const calls = join(root, "tirion-calls.jsonl");
-const plugs = ["in the middle of run_tirion", "right after the pull request was merged"];
+const plugs = ["right after the pull request was opened", "right after the pull request was merged"];
 let child = null;
 let pulled = null;
 const pull = (when) => {
@@ -66,11 +66,14 @@ const pull = (when) => {
   return true;
 };
 
-// A merge is made on GitHub, and the night dies before it hears back.
+// A change is made on GitHub — a pull request opened, or one merged — and the night dies before it hears
+// back. The restart finds the work it already did and does not do it again.
 const services = await startServices({
   remote,
   issues: ISSUES.map((key) => sonarIssue(key, { component: "proj:cart.js" })),
-  onWrite: (route) => route === "PUT /pulls/N/merge" && pull("right after the pull request was merged"),
+  onWrite: (route) =>
+    (route === "POST /pulls" && pull("right after the pull request was opened")) ||
+    (route === "PUT /pulls/N/merge" && pull("right after the pull request was merged")),
 });
 
 say("Pull-the-plug demo: the real crew, with GitHub, SonarQube and Tirion played by local stand-ins.");
@@ -90,13 +93,7 @@ try {
       errors += text;
     });
     createInterface({ input: child.stdout }).on("line", (line) => show(run, line));
-    // Tirion records each call as it starts. The first one is cut off while it is still working.
-    const callsBefore = lineCount(calls);
-    const watch = setInterval(() => {
-      if (lineCount(calls) > callsBefore) pull("in the middle of run_tirion");
-    }, 20);
     const [code, signal] = await once(child, "close");
-    clearInterval(watch);
     ends.push(signal ?? code);
     if (signal === "SIGKILL") {
       say(`  *** Plug pulled ${pulled}: SIGKILL, no chance to clean up. ***\n`);
@@ -117,19 +114,20 @@ try {
   const merges = count("PUT /pulls/N/merge");
   const tirionCalls = lineCount(calls);
   const onMain = gitIn(remote, "show", "trunk:cart.js");
-  // The cut-off Tirion run never finished, so it runs again; everything that finished happens once.
-  const problems = [
-    ends.length !== 3 || ends.slice(0, 2).some((end) => end !== "SIGKILL") ? `the runs ended ${ends.join(", ")}` : null,
-    prs !== ISSUES.length ? `${prs} pull requests for ${ISSUES.length} issues` : null,
-    merges !== ISSUES.length ? `${merges} merges for ${ISSUES.length} issues` : null,
-    tirionCalls !== ISSUES.length + 1 ? `${tirionCalls} Tirion calls, expected ${ISSUES.length + 1}` : null,
-    onMain !== "export const total = 1;\n// A\n// B" ? `main holds ${JSON.stringify(onMain)}` : null,
-  ].filter(Boolean);
+    // Every fix costs one Tirion run, and every reviewed pull request one more; each of those finished
+    // before the plug was pulled, so none of them runs again.
+    const problems = [
+      ends.length !== 3 || ends.slice(0, 2).some((end) => end !== "SIGKILL") ? `the runs ended ${ends.join(", ")}` : null,
+      prs !== ISSUES.length ? `${prs} pull requests for ${ISSUES.length} issues` : null,
+      merges !== ISSUES.length ? `${merges} merges for ${ISSUES.length} issues` : null,
+      tirionCalls !== 2 * ISSUES.length ? `${tirionCalls} Tirion calls, expected ${2 * ISSUES.length}` : null,
+      onMain !== "export const total = 1;\n// A\n// B" ? `main holds ${JSON.stringify(onMain)}` : null,
+    ].filter(Boolean);
   if (problems.length > 0) throw new Error(`Something was done twice or not at all: ${problems.join("; ")}`);
   say("");
   say(`Morning report: ${join(root, "reports")}`);
   say(`nothing done twice: ${prs} PRs, ${merges} merges, ${tirionCalls} Tirion calls`);
-  say(`(${ISSUES.length} issues; the Tirion run the plug cut off never finished, so it ran once more.)`);
+  say(`(${ISSUES.length} issues; each fix costs one Tirion run, and each reviewed pull request one more.)`);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

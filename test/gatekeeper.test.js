@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { changeExcerpt, createGatekeeperSteps } from "../src/agents/gatekeeper.js";
 import { loadConfig } from "../src/config.js";
 import { openMemory, rememberedTries } from "../src/core/memory.js";
+import { issueFromPull } from "../src/core/review.js";
 import { createState } from "../src/core/state.js";
 import { runNight } from "../src/index.js";
 import { clonePath } from "../src/tools/git.js";
@@ -148,6 +149,9 @@ function setup(t) {
     files: ["cart.js"],
     branch: BRANCH,
     commitSha,
+    // What the Reviewer leaves in the state before the finishing phase runs.
+    round: 1,
+    review: { round: 1, verdict: "approve", comment: "Looks right.", summary: "Looks right.", commitSha },
   };
   return f;
 }
@@ -159,12 +163,26 @@ test("a passing gate merges through the pull request and confirms the issue is f
   assert.equal(gitIn(f.remote, "rev-parse", BRANCH), f.commitSha);
 
   const opened = await f.run("open_pr");
-  assert.deepEqual(opened.log, { pr: 7, url: PR_URL, reused: false });
+  assert.deepEqual(opened.log, { pr: 7, url: PR_URL, round: 1, reused: false });
   assert.equal(opened.gateDeadlineAt, "2026-12-18T22:15:00.000Z");
   const [pull] = f.world.pulls;
   assert.equal(pull.base, "trunk");
-  assert.equal(pull.title, "Fix js:S1481 in cart.js");
+  assert.equal(pull.title, "[Automated] Fix js:S1481 in cart.js");
+  // A reader learns what this is, which issue it answers, and how it was verified — and the machine-readable
+  // block the standalone pass reads back stays, indented so Markdown cannot touch the issue's own text.
+  assert.deepEqual(pull.body.split("\n").slice(0, 7), [
+    "> **Automated change** by the Tech Debt Night Crew: headless Tirion fixed one SonarQube issue in a",
+    "> clean checkout, and the project's own tests passed on it.",
+    "",
+    "### The issue",
+    "- **Rule:** `js:S1481` (severity LOW)",
+    "- **Where:** `cart.js:2`",
+    "- **SonarQube issue:** `KEY-1`",
+  ]);
+  assert.ok(pull.body.includes("- **Files:** `cart.js`"), "the changed files are named");
+  assert.ok(!pull.body.includes("- **Area:**"), "a file at the repository root names no wider area");
   assert.match(pull.body, /^ {4}Message: Remove @someone `x`\.$/m);
+  assert.deepEqual(issueFromPull(pull), { rule: "js:S1481", message: "Remove @someone `x`.", file: "cart.js", startLine: 2 });
 
   const gate = await f.run("wait_for_gate");
   assert.deepEqual(gate.log, { pr: 7, gate: "OK", failed_conditions: null, polls: 2 });
@@ -185,17 +203,36 @@ test("a passing gate merges through the pull request and confirms the issue is f
     failedConditions: [],
     mergeSha: "merge-sha-123456",
     issueStatus: "fixed",
+    review: { verdict: "approve", rounds: 1 },
   });
   assert.equal(f.state.totals.merged, 1);
   assert.equal(gitIn(f.remote, "rev-parse", "trunk"), trunk, "git itself never moves the main branch");
   assert.equal(f.requests.find(({ url }) => url.host === "api.github.com").headers.Authorization, "Bearer fake-github");
 });
 
+test("the description states what the fix run said about its own change", async (t) => {
+  const f = setup(t);
+  f.state.current.summary = { rootCause: "the local was never read", fix: "removed the local", area: "cart.js and its tests" };
+  await f.run("push_branch");
+  await f.run("open_pr");
+  const [pull] = f.world.pulls;
+  assert.deepEqual(pull.body.split("\n").slice(8, 14), [
+    "### The change",
+    "- **Root cause:** the local was never read",
+    "- **Fix:** removed the local",
+    "- **Files:** `cart.js`",
+    "- **Area:** cart.js and its tests",
+    "",
+  ]);
+  assert.ok(!pull.body.includes("Review round"), "the first round is not a revision of a review");
+});
+
 test("the merge's log line holds the lines the fix changed, for the morning report; without its patch, nothing", async (t) => {
   const patch = ["diff --git a/cart.js b/cart.js", "--- a/cart.js", "+++ b/cart.js", "@@ -1 +1 @@", "-old", "+new", ""].join("\n");
   const f = setup(t);
   mkdirSync(join(f.root, "state", "fixes"), { recursive: true });
-  writeFileSync(join(f.root, "state", "fixes", "KEY-1.patch"), patch);
+  // Round-scoped, as the Fixer writes it: the patch of the round this fix is in.
+  writeFileSync(join(f.root, "state", "fixes", "KEY-1-r1.patch"), patch);
   await f.run(...TO_GATE);
   assert.deepEqual((await f.run("merge_pr")).log, { pr: 7, sha: "merge-sha-12", change: "-old\n+new", change_lines: 2 });
   const bare = setup(t);
@@ -442,6 +479,61 @@ test("the gate on main is logged for the report, and an outage does not stop the
   assert.match(down.log.reason, /HTTP 503/);
 });
 
+test("a review that does not approve this commit refuses the merge", async (t) => {
+  const f = setup(t);
+  await f.run(...TO_GATE);
+  const refuseAssert = async (review, what) => {
+    f.state.current.review = review;
+    await assert.rejects(f.run("merge_pr"), /Refusing to merge #7/, what);
+  };
+  await refuseAssert({ round: 1, verdict: "request_changes", reason: "Rename it.", commitSha: f.commitSha }, "a review asked for changes");
+  await refuseAssert({ round: 0, verdict: "approve", commitSha: f.commitSha }, "the approval belongs to an earlier round");
+  await refuseAssert({ round: 1, verdict: "approve", commitSha: "older" }, "the approval belongs to another commit");
+  await refuseAssert(undefined, "there is no verdict at all");
+  assert.deepEqual(f.sent("PUT"), [], "nothing was merged");
+});
+
+test("a review that gave no verdict leaves the pull request open, and records it", async (t) => {
+  const f = setup(t);
+  await f.run("push_branch", "open_pr");
+  f.state.current.review = { round: 1, reason: "Tirion ran out of time" };
+  const left = await f.run("leave_open", "record_outcome");
+  const [pull] = f.world.pulls;
+  assert.equal(pull.state, "open", "the pull request stays open for a person");
+  assert.deepEqual(f.world.comments, [], "nothing is written on it");
+  assert.deepEqual(f.sent("PUT"), [], "and nothing is merged");
+  assert.deepEqual(f.remoteBranches().sort(), [BRANCH, "trunk"].sort(), "its branch is kept too");
+  assert.equal(left.log.outcome, "open");
+  assert.equal(f.state.totals.open, 1);
+  assert.equal(f.state.attempted["KEY-1"].outcome, "open");
+  assert.equal(f.state.attempted["KEY-1"].feedback, null, "so Scout does not open a second pull request for it");
+});
+
+test("a revision is pushed forward on the same branch, and the description is refreshed", async (t) => {
+  const f = setup(t);
+  await f.run("push_branch", "open_pr");
+  const [pull] = f.world.pulls;
+  // A second round: a new commit on top of the one the pull request already has.
+  const next = gitIn(f.clone, "commit-tree", `${f.commitSha}^{tree}`, "-p", f.commitSha, "-m", "revise");
+  Object.assign(f.state.current, { commitSha: next, pushedSha: f.commitSha, round: 2, files: ["cart.js"] });
+  const pushed = await f.run("push_branch");
+  assert.equal(pushed.status, "ok");
+  assert.equal(pushed.log.round, 2);
+  assert.equal(gitIn(f.remote, "rev-parse", BRANCH), next, "the branch moved forward to the revision");
+  const again = await f.run("open_pr");
+  assert.equal(again.prNumber, 7, "the same pull request is reused");
+  assert.equal(f.world.pulls.length, 1, "no second pull request is opened");
+  assert.match(pull.body, /round 2/, "its description is refreshed for the round");
+  assert.ok(f.sent("PATCH").some((path) => path.endsWith("/pulls/7")), "and patched, not reopened");
+
+  // A person closing the pull request mid-loop is respected: a revision never reopens one.
+  pull.state = "closed";
+  const refused = await f.run("open_pr");
+  assert.equal(refused.status, "failed");
+  assert.match(refused.reason, /no longer open/);
+  assert.equal(f.world.pulls.length, 1);
+});
+
 test("in a night, each Gatekeeper step is saved and logged", async (t) => {
   const f = setup(t);
   Object.assign(f.world, { gate: "ERROR", conditions: [BAD_CONDITION] });
@@ -461,7 +553,7 @@ test("in a night, each Gatekeeper step is saved and logged", async (t) => {
   assert.equal(state.stopReason, "no issues left");
   const log = lines.join("\n");
   assert.match(log, /step=push_branch issue=KEY-1 status=ok branch=nightcrew\/KEY-1 sha=\w{12} /);
-  assert.match(log, /step=open_pr .*pr=7 url=https:\/\/github.com\/owner\/shop\/pull\/7 reused=false /);
+  assert.match(log, /step=open_pr .*pr=7 url=https:\/\/github.com\/owner\/shop\/pull\/7 round=1 reused=false /);
   assert.match(log, /step=wait_for_gate .*status=failed pr=7 gate=ERROR failed_conditions="new_violations=1 \(fails if > 0\)" polls=2 /);
   assert.match(log, /step=close_pr .*status=ok pr=7 outcome=closed reason="quality gate ERROR/);
   assert.match(log, /step=record_outcome .*outcome=closed /);

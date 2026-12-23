@@ -21,7 +21,9 @@ const TO_GATE = [
   "open_pr",
   "wait_for_gate",
 ];
-const MERGED = [...TO_GATE, "merge_pr", "confirm_on_main", "record_outcome"];
+// The review of the ready pull request, between the gate and the merge.
+const REVIEWED = [...TO_GATE, "read_change", "review_change", "post_review"];
+const MERGED = [...REVIEWED, "merge_pr", "confirm_on_main", "record_outcome"];
 const CLOSED = [...TO_GATE, "close_pr", "record_outcome"];
 // After the only fix, Scout finds nothing and the report is written.
 const ENDING = ["pick_issue", "record_outcome", "check_main_gate", "write_report", "post_report"];

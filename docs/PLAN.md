@@ -19,12 +19,18 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
     Scout       pick_issue > handoff                    --(issue)-->
     Fixer       receive > prepare_branch > run_tirion > run_tests > commit_fix > handoff   --(fix)-->
     Tester      receive > plan_checks > run_on_base > run_on_fix > compare > handoff         --(tested fix)-->
-    Gatekeeper  receive > push_branch > open_pr > wait_for_gate > merge_pr > confirm_on_main
-                                                                \ close_pr
+    Gatekeeper  receive > push_branch > open_pr > wait_for_gate > handoff   --(the ready pull request)-->
+    Reviewer    receive > read_change > review_change > post_review > handoff   --(a verdict)-->
+                  \ (asks for changes) reviser  receive_review > revise_branch > run_tirion > run_tests
+                  |    > commit_fix > handoff, back to the Tester and the Gatekeeper for the new commit
+                  \ (done) Gatekeeper  receive_review > merge_pr > confirm_on_main
+                                     \ close_pr  (the gate failed, or the last round still asked for changes)
+                                     \ leave_open  (no verdict was produced)
     (all paths) record_outcome
   Omega workflow "morning-report"
     Gatekeeper  check_main_gate
     Reporter    write_report > post_report
+  npm run review: the same Reviewer over the crew's own open pull requests that carry no review (src/review.js)
 ```
 
 - The outer loop is plain JavaScript, with **one workflow run per fix**. This keeps each checkpoint small and well under Omega's default limit of 64 supersteps per run [checked].
@@ -41,7 +47,8 @@ src/index.js   lock, load state, preflight, then repeat until a limit is reached
 | **Scout** | Reads open issues, drops those already tried (except one retry of a fix the tests or the gate rejected, with their feedback) or in files the Fixer may not change (section 8), picks the next one | Writes anything to SonarQube |
 | **Fixer** | Prepares a clean branch, calls Tirion, checks the diff, runs the target's tests, commits | Pushes, or commits when tests fail |
 | **Tester** | Plans checks from the changed files, the rule and `package.json`; runs them on the base and on the fix in clean worktrees; compares; writes a QA note | Calls a model, takes a check from the issue or from Tirion, or changes the fix |
-| **Gatekeeper** | Pushes the fix branch, opens the PR with the Tester's QA note, waits for the gate, merges or closes | Pushes to `main`, or merges without a passing gate |
+| **Gatekeeper** | Pushes the fix branch, opens the PR with the Tester's QA note, waits for the gate, then merges on an approving review, closes with a reason, or leaves the PR open for a person | Pushes to `main`, or merges without a passing gate **and** an approving review of that exact commit |
+| **Reviewer** | Reads the issue, the PR description and the PR's diff, has Tirion answer with a verdict held to a JSON schema, posts that review on the PR, and approves or asks for changes | Edits a file, runs a command, merges anything, or approves a commit other than the one it read |
 | **Reporter** | Writes `reports/morning-<nightId>.md` and `.html` from the night's log, and optionally posts a digest to Discord | Calls a model, looks anything up, or fills in missing facts |
 
 **Scout's order.** Severity first: the highest `impacts` severity (BLOCKER, HIGH, MEDIUM, LOW, INFO), falling back to the older `severity` field. Then smallest change first. SonarQube does not report change size, so we use its remediation effort, then the number of lines the issue spans, then the issue key so the order is stable. An effort of `0min` means SonarQube has no estimate, so it sorts last within its severity. The field names `impacts`, `effort` and `textRange` match a real response [checked].
@@ -68,10 +75,15 @@ Before every fix, `src/core/safety.js` checks all limits. After every step of a 
 | 5c | `run_on_fix` | The same on the fix commit | As `run_on_base` |
 | 5d | `compare` | Passes or rejects the fix and writes the QA note | It only compares results already in state |
 | 6 | `push_branch` | Pushes `nightcrew/<issueKey>` by name | If the remote branch is already at our commit, it does nothing. If it holds other commits, the fix fails; nothing is overwritten |
-| 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result | It first looks for an open PR with the same head branch and reuses it |
+| 7 | `open_pr` | Opens a PR to the default branch with the issue, rule, changed files and test result: a title that starts with `[Automated]`, and a description with sections for the issue, the change (the root cause and the fix the fix run reported, when it did) and verification | It first looks for an open PR with the same head branch and reuses it |
 | 8 | `wait_for_gate` | Polls SonarQube until the gate has a result or time runs out | It only reads; the original deadline is saved |
 | 9a | `merge_pr` | On `OK` only: squash-merges, passing the analysed commit as `sha`, then deletes the fix branch. A refused merge is tried 3 times, then the PR is closed | It first checks whether the PR is already merged |
 | 9b | `close_pr` | Otherwise: comments with the reason, closes the PR, deletes the fix branch | It skips whatever is already done; the comment carries a hidden marker |
+| 9c | `read_change` | The Reviewer checks that GitHub's head is still our commit, checks the change out, reads `git diff <prBaseSha>..<pushedSha>` (capped), and writes the prompt under `state/reviews/` | It only reads, and writes its own file under `state/` |
+| 9d | `review_change` | One headless, read-only Tirion run with `--output-schema`, retried once if the connection is lost or the answer misses the schema; the verdict is saved before anything is posted | The round's saved verdict is read first, so a crash never pays twice |
+| 9e | `post_review` | Posts the review: a real `APPROVE`/`REQUEST_CHANGES` with `REVIEW_GITHUB_TOKEN`, one comment without it; a self-approval `422` falls back to a `COMMENT` review | The marker names the commit and the round, and is looked for first |
+| 9f | `revise_branch` | Only after a review asked for changes: requires the remote branch to be at our commit, checks it out as the new base, and the next three steps run the same branch with the review's points in the prompt | It reads the round it is answering, so a repeat changes nothing |
+| 12 | `leave_open` | No verdict was produced: the PR and its branch are left alone, and the issue is recorded as `open` without feedback | It writes nothing to GitHub |
 | 10 | `confirm_on_main` | After a merge, waits up to 5 minutes for analysis of `main` and records whether the issue is now fixed | It only reads; a timeout is recorded as `not confirmed` |
 | 11 | `record_outcome` | Adds the issue to `attempted`, updates totals, clears the current fix | It is keyed by issue, so a repeat overwrites the same entry |
 
@@ -207,6 +219,10 @@ The defaults are proposals and can be changed in `.env`.
 | Test time | `TEST_TIMEOUT_SECONDS` | 600 | Tests are stopped; the fix fails |
 | Gate wait | `GATE_TIMEOUT_SECONDS` | 900 | The PR is closed as `gate timeout` |
 | Diff size | `MAX_CHANGED_FILES` / `MAX_CHANGED_LINES` | 5 / 200 | The fix is rejected before tests |
+| Review rounds | `MAX_REVIEW_ROUNDS` | 2 (1 to 5) | The loop's ceiling: 2 means two reviews of the PR and therefore one revision. The last round asking for changes closes the PR with the review's reasons |
+| Reviews per pass | `MAX_REVIEWS_PER_RUN` | 5 | `npm run review` works on no more than this many PRs in one pass |
+| Review spend | `REVIEW_BUDGET_USD` | 0.5 | One review run is capped here, and drawn from the fix's own allowance: a fix costs no more in total than `FIX_BUDGET_USD` |
+| Review time | `REVIEW_TIMEOUT_SECONDS` | 300 | The review run is stopped; the round has no verdict, and the PR is left open |
 | Repeated faults | fixed | 3 in a row | The night stops, as something shared is broken |
 
 **Spending.** Tirion's own cap (`TIRION_SESSION_COST_CAP_USD`) does not count usage covered by a Claude subscription [checked]. So the crew also keeps its own total from each session's `cost.estimated_usd_micros`. If the cost is missing or incomplete, the full per-fix allowance is counted.
@@ -293,6 +309,7 @@ Each step ends with passing tests. Tests use fake HTTP responses and a fake `tir
 4. `tirion` runner and Fixer.
 5. `github` client and Gatekeeper. One supervised fix, end to end.
 6. Reporter, then a full unattended night for the demo.
+7. Reviewer, the revision loop on the same branch, and the standalone `npm run review` pass — built after the night of 20 December 2026, with its own plan and decisions in [REVIEWER-PLAN.md](REVIEWER-PLAN.md).
 
 | # | Decision | Plan assumes |
 |---|---|---|
@@ -300,6 +317,9 @@ Each step ends with passing tests. Tests use fake HTTP responses and a fake `tir
 | 2 | Which model runs Tirion overnight? On the machine where this was planned, Google is not configured and the Claude plan is | Whatever Tirion is configured to use on the machine that runs the night |
 | 3 | What is the target repo and its test command? | Decided: `Nikil-Srinivasan/dayjs`. `TARGET_REPO` and `TARGET_TEST_COMMAND` in `.env` set them; the README has the values |
 | 4 | Do we need `omega-sdk` and `omega-memory` directly? | Decided in the skeleton: yes, all three. `omega-sdk` supplies `createOmega` and `tool`, `omega-memory` supplies the runtime's memory store, a `FileMemoryStore` under `state/memory/`, and `omega-core` supplies the workflow APIs |
+| 5 | May a pull request merge on the quality gate alone? | No: `merge_pr` also requires a review that approved **that commit**, so `FIX_BUDGET_USD` covers the review too |
+| 6 | What does a review that asks for changes do? | The Fixer revises the pull request's own branch — the same PR, no second branch — and the gate is read again on the new commit, up to `MAX_REVIEW_ROUNDS` reviews |
+| 7 | How is a verdict posted, and what does it cost? | One review run per reviewed pull request, drawn from the fix's budget; a real `APPROVE`/`REQUEST_CHANGES` when `REVIEW_GITHUB_TOKEN` is set, the same text as one comment without it |
 
 ## 12. Sources
 

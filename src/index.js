@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { createFixerSteps } from "./agents/fixer.js";
 import { createGatekeeperSteps } from "./agents/gatekeeper.js";
 import { createReporterSteps } from "./agents/reporter.js";
+import { createReviewerSteps } from "./agents/reviewer.js";
 import { createScoutSteps, formatPicks } from "./agents/scout.js";
 import { createTesterSteps } from "./agents/tester.js";
 import { loadConfig } from "./config.js";
@@ -24,6 +25,7 @@ export const createCrew = ({ config, state, save, root, dryRun, memory }) => ({
   fixer: createFixerSteps({ config, state, save, root }),
   tester: createTesterSteps({ config, state, root }),
   gatekeeper: createGatekeeperSteps({ config, state, root, dryRun, memory }),
+  reviewer: createReviewerSteps({ config, state, save, root, dryRun }),
   reporter: createReporterSteps({ config, state, root, dryRun }),
 });
 
@@ -231,7 +233,7 @@ async function runLockedNight({
   if (state.log.seq === 0) log({ event: "start", night: state.nightId, dry_run: dryRun, ...runFields });
   else log({ event: "resume", message: describeResume(state), ...runFields });
 
-  const workflow = fixWorkflow(crew, handoffs, { dryRun });
+  const workflow = fixWorkflow(crew, handoffs, { dryRun, maxReviewRounds: config.limits.maxReviewRounds });
   while (!state.stopReason) {
     // An unfinished fix is completed even if a limit has been reached since. Only STOP pauses it.
     let reason = null;
